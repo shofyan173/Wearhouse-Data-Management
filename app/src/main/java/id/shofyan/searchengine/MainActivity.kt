@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
@@ -27,6 +28,10 @@ import id.shofyan.searchengine.data.CsvImportResult
 import id.shofyan.searchengine.data.DocumentTextExtractor
 import id.shofyan.searchengine.data.RecordEntity
 import id.shofyan.searchengine.data.DatasetEntity
+import id.shofyan.searchengine.data.DynamicColumnEntity
+import id.shofyan.searchengine.data.CalculationOperation
+import id.shofyan.searchengine.data.UniversalCalculationEngine
+import id.shofyan.searchengine.data.UniversalCalculationResult
 import id.shofyan.searchengine.ai.GeminiImportAssistant
 import id.shofyan.searchengine.security.ApiKeyStore
 import kotlinx.coroutines.delay
@@ -44,6 +49,7 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.get(this)
         val keyStore = ApiKeyStore(this)
         val importer = CsvImporter(this, database)
+        val calculationEngine = UniversalCalculationEngine(database.searchDao())
         val extractor = DocumentTextExtractor(this)
         val gemini = GeminiImportAssistant()
         setContent {
@@ -52,6 +58,8 @@ class MainActivity : ComponentActivity() {
                     search = { term, datasetId -> database.searchDao().search(term, datasetId) },
                     recordCount = { datasetId -> database.searchDao().recordCount(datasetId) },
                     datasets = { database.searchDao().getDatasets() },
+                    dynamicColumns = { datasetId -> database.searchDao().getDynamicColumns(datasetId) },
+                    calculate = { column, datasetId, term, operation -> calculationEngine.calculateBoth(column, datasetId, term, operation) },
                     datasetRecordCount = { id -> database.searchDao().countDatasetRecords(id) },
                     deleteDataset = { id -> withContext(Dispatchers.IO) { database.withTransaction { database.searchDao().deleteDatasetRecords(id); database.searchDao().deleteDatasetColumns(id); database.searchDao().deleteDataset(id) } } },
                     importDocument = { uri, datasetName, onProgress ->
@@ -97,13 +105,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AppPage { SEARCH, IMPORT, SETTINGS }
+private enum class AppPage { SEARCH, ANALYSIS, IMPORT, SETTINGS }
 
 @Composable
 private fun SearchEngineApp(
     search: suspend (String, Long?) -> List<RecordEntity>,
     recordCount: suspend (Long?) -> Long,
     datasets: suspend () -> List<DatasetEntity>,
+    dynamicColumns: suspend (Long?) -> List<DynamicColumnEntity>,
+    calculate: suspend (String, Long?, String, CalculationOperation?) -> UniversalCalculationResult,
     importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
@@ -117,6 +127,8 @@ private fun SearchEngineApp(
             NavigationBar {
                 NavigationBarItem(page == AppPage.SEARCH, { page = AppPage.SEARCH },
                     icon = { Icon(Icons.Default.Search, null) }, label = { Text("Cari") })
+                NavigationBarItem(page == AppPage.ANALYSIS, { page = AppPage.ANALYSIS },
+                    icon = { Icon(Icons.Default.Calculate, null) }, label = { Text("Analisis") })
                 NavigationBarItem(page == AppPage.IMPORT, { page = AppPage.IMPORT },
                     icon = { Icon(Icons.Default.CloudUpload, null) }, label = { Text("Import") })
                 NavigationBarItem(page == AppPage.SETTINGS, { page = AppPage.SETTINGS },
@@ -127,6 +139,7 @@ private fun SearchEngineApp(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
                 AppPage.SEARCH -> SearchPage(search, recordCount, datasets)
+                AppPage.ANALYSIS -> UniversalAnalysisPage(datasets, dynamicColumns, calculate)
                 AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
