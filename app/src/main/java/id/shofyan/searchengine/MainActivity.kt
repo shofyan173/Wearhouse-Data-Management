@@ -26,13 +26,15 @@ import id.shofyan.searchengine.data.RecordEntity
 import id.shofyan.searchengine.security.ApiKeyStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val database = AppDatabase.get(this)
         val keyStore = ApiKeyStore(this)
-        val importer = CsvImporter(this, database.searchDao())
+        val importer = CsvImporter(this, database)
         val extractor = DocumentTextExtractor(this)
         setContent {
             MaterialTheme {
@@ -43,8 +45,10 @@ class MainActivity : ComponentActivity() {
                         val fileName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
                             ?: "dokumen.txt"
-                        val text = extractor.extract(uri, fileName)
-                        importer.importExtractedText(text, datasetName)
+                        withContext(Dispatchers.IO) {
+                            val text = extractor.extract(uri, fileName)
+                            importer.importExtractedText(text, datasetName)
+                        }
                     },
                     apiKeyStore = keyStore
                 )
@@ -172,7 +176,7 @@ private fun ImportPage(importDocument: suspend (Uri, String) -> CsvImportResult)
             }
         }
         Spacer(Modifier.height(16.dp))
-        Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) {
+        Button(onClick = { picker.launch(arrayOf("text/csv", "text/plain", "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) }, enabled = !busy) {
             Icon(Icons.Default.CloudUpload, null)
             Spacer(Modifier.width(8.dp))
             Text("Pilih dokumen")
