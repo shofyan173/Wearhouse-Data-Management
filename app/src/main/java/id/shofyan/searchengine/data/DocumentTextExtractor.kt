@@ -3,6 +3,7 @@ package id.shofyan.searchengine.data
 import android.content.Context
 import android.net.Uri
 import org.apache.poi.ss.usermodel.WorkbookFactory
+import org.apache.poi.ss.usermodel.DataFormatter
 import org.apache.poi.xwpf.usermodel.XWPFDocument
 import org.apache.poi.hwpf.HWPFDocument
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -22,14 +23,21 @@ class DocumentTextExtractor(private val context: Context) {
         return stream.use {
             when (ext) {
                 "xlsx", "xls" -> WorkbookFactory.create(it).use { workbook ->
+                    val formatter = DataFormatter(Locale.ROOT)
+                    val evaluator = workbook.creationHelper.createFormulaEvaluator()
                     buildString {
                         for (sheet in workbook) {
                             appendLine("# ${sheet.sheetName}")
                             for (row in sheet) {
-                                val cells = row.map { cell ->
-                                    cell.toString().replace("\t", " ").replace("\n", " ").trim()
+                                // Preserve empty cells so sparse rows do not shift values
+                                // into the wrong columns during tabular import.
+                                val lastCell = row.lastCellNum.toInt().coerceAtLeast(0)
+                                val cells = (0 until lastCell).map { index ->
+                                    val cell = row.getCell(index)
+                                    (if (cell == null) "" else formatter.formatCellValue(cell, evaluator))
+                                        .replace("\\t", " ").replace("\\n", " ").trim()
                                 }
-                                appendLine(cells.joinToString("\t"))
+                                appendLine(cells.joinToString("\\t"))
                             }
                         }
                     }
