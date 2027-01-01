@@ -67,6 +67,56 @@ class CsvImporter(private val context: Context, private val dao: SearchDao) {
         return CsvImportResult(datasetName, records.size, headers.size)
     }
 
+    suspend fun importExtractedText(text: String, datasetName: String): CsvImportResult {
+        val lines = text.lineSequence().map { it.trimEnd() }.filter { it.isNotBlank() }.toList()
+        require(lines.size >= 2) { "Dokumen harus memiliki header dan minimal satu baris data." }
+        val delimiter = listOf('\t', ';', ',').maxByOrNull { d -> lines.first().count { it == d } } ?: '\t'
+        fun split(line: String): List<String> = if (delimiter == '\t') line.split('\t') else {
+            val out = mutableListOf<String>(); val cell = StringBuilder(); var quoted = false; var i = 0
+            while (i < line.length) {
+                val ch = line[i]
+                when {
+                    ch == '"' && quoted && i + 1 < line.length && line[i + 1] == '"' -> { cell.append('"'); i++ }
+                    ch == '"' -> quoted = !quoted
+                    ch == delimiter && !quoted -> { out.add(cell.toString().trim()); cell.setLength(0) }
+                    else -> cell.append(ch)
+                }
+                i++
+            }
+            out.add(cell.toString().trim()); out
+        }
+        val rows = lines.map(::split)
+        val headers = rows.first().mapIndexed { i, value -> value.trim().ifBlank { "Kolom ${i + 1}" } }
+        require(headers.size >= 2 && headers.any { it.isNotBlank() }) {
+            "Tabel tidak terdeteksi. Gunakan file spreadsheet atau pemetaan Gemini untuk dokumen teks."
+        }
+        val data = rows.drop(1).filter { it.any(String::isNotBlank) }
+        require(data.isNotEmpty()) { "Tidak ada baris data setelah header." }
+        val datasetId = dao.insertDataset(DatasetEntity(name = datasetName, mode = "HYBRID"))
+        require(datasetId > 0) { "Dataset gagal dibuat." }
+        dao.insertColumns(headers.mapIndexed { index, header ->
+            DynamicColumnEntity(datasetId = datasetId, columnName = header,
+                normalizedName = normalize(header), position = index)
+        })
+        val normalized = headers.map(::normalize)
+        val fixedKeys = setOf("kodebarang", "kode", "namabarang", "nama", "imei", "tanggalmasuk", "tanggal")
+        val records = data.map { row ->
+            fun value(vararg keys: String): String {
+                val idx = normalized.indexOfFirst { it in keys }
+                return if (idx >= 0) row.getOrElse(idx) { "" }.trim() else ""
+            }
+            val extras = JSONObject()
+            headers.forEachIndexed { idx, header ->
+                if (normalized[idx] !in fixedKeys) extras.put(header, row.getOrElse(idx) { "" }.trim())
+            }
+            RecordEntity(datasetId = datasetId, code = value("kodebarang", "kode"),
+                name = value("namabarang", "nama"), imei = value("imei"),
+                entryDate = value("tanggalmasuk", "tanggal"), extraJson = extras.toString())
+        }
+        records.chunked(500).forEach { dao.insertRecords(it) }
+        return CsvImportResult(datasetName, records.size, headers.size)
+    }
+
     private fun normalize(value: String): String =
         value.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "")
 
