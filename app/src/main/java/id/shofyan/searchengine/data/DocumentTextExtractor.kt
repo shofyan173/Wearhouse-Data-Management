@@ -2,8 +2,7 @@ package id.shofyan.searchengine.data
 
 import android.content.Context
 import android.net.Uri
-import org.apache.poi.ss.usermodel.WorkbookFactory
-import org.apache.poi.ss.usermodel.DataFormatter
+import org.dhatim.fastexcel.reader.ReadableWorkbook
 import org.apache.poi.xwpf.usermodel.XWPFDocument
 import org.apache.poi.hwpf.HWPFDocument
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -22,28 +21,31 @@ class DocumentTextExtractor(private val context: Context) {
         val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         return stream.use {
             when (ext) {
-                "xlsx", "xls" -> WorkbookFactory.create(it).use { workbook ->
-                    val formatter = DataFormatter(Locale.ROOT)
-                    val evaluator = workbook.creationHelper.createFormulaEvaluator()
-                    // Import one worksheet per selected document: never concatenate sheets
-                    // into one malformed table with repeated headers.
-                    val sheet = (0 until workbook.numberOfSheets)
-                        .asSequence()
-                        .map { workbook.getSheetAt(it) }
-                        .firstOrNull { candidate -> candidate.any { row -> row.any { cell -> cell.toString().isNotBlank() } } }
+                "xlsx" -> ReadableWorkbook(it).use { workbook ->
+                    // Android-compatible XLSX reader; avoids Apache POI's AWT Color dependency.
+                    val sheet = workbook.sheets
+                        .filter { candidate ->
+                            candidate.openStream().use { rows ->
+                                rows.anyMatch { row ->
+                                    (0 until row.cellCount).any { row.getCellText(it).isNotBlank() }
+                                }
+                            }
+                        }
+                        .firstOrNull()
                         ?: error("Workbook tidak memiliki data.")
                     buildString {
-                        for (row in sheet) {
-                            val lastCell = row.lastCellNum.toInt().coerceAtLeast(0)
-                            val cells = (0 until lastCell).map { index ->
-                                val cell = row.getCell(index)
-                                (if (cell == null) "" else formatter.formatCellValue(cell, evaluator))
-                                    .replace("\t", " ").replace("\r", " ").replace("\n", " ").trim()
+                        sheet.openStream().use { rows ->
+                            rows.forEach { row ->
+                                val cells = (0 until row.cellCount).map { index ->
+                                    row.getCellText(index).replace("\t", " ")
+                                        .replace("\r", " ").replace("\n", " ").trim()
+                                }
+                                appendLine(cells.joinToString("\t"))
                             }
-                            appendLine(cells.joinToString("\t"))
                         }
                     }
                 }
+                "xls" -> error("Format .XLS lama belum didukung oleh pembaca Android. Simpan ulang sebagai .XLSX lalu impor kembali.")
                 "docx" -> XWPFDocument(it).use { doc ->
                     buildString {
                         doc.paragraphs.forEach { appendLine(it.text) }
