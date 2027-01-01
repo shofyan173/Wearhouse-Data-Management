@@ -2,6 +2,7 @@ package id.shofyan.searchengine.data
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -17,7 +18,8 @@ data class CsvImportResult(
  * Offline CSV importer. It keeps the original column names in dynamic metadata
  * and maps familiar inventory headers into the fixed fields when present.
  */
-class CsvImporter(private val context: Context, private val dao: SearchDao) {
+class CsvImporter(private val context: Context, private val database: AppDatabase) {
+    private val dao get() = database.searchDao()
     suspend fun importCsv(uri: Uri, datasetName: String): CsvImportResult {
         val input = context.contentResolver.openInputStream(uri)
             ?: error("File tidak dapat dibuka.")
@@ -68,7 +70,8 @@ class CsvImporter(private val context: Context, private val dao: SearchDao) {
     }
 
     suspend fun importExtractedText(text: String, datasetName: String): CsvImportResult {
-        val lines = text.lineSequence().map { it.trimEnd() }.filter { it.isNotBlank() }.toList()
+        val lines = text.lineSequence().map { it.trimEnd() }
+            .filter { it.isNotBlank() && !it.trimStart().startsWith("# ") }.toList()
         require(lines.size >= 2) { "Dokumen harus memiliki header dan minimal satu baris data." }
         val delimiter = listOf('\t', ';', ',').maxByOrNull { d -> lines.first().count { it == d } } ?: '\t'
         fun split(line: String): List<String> = if (delimiter == '\t') line.split('\t') else {
