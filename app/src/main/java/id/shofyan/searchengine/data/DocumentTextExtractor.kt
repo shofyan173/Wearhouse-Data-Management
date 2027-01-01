@@ -23,20 +23,21 @@ class DocumentTextExtractor(private val context: Context) {
             when (ext) {
                 "xlsx" -> ReadableWorkbook(it).use { workbook ->
                     // Android-compatible XLSX reader; avoids Apache POI's AWT Color dependency.
-                    val sheet = workbook.sheets
-                        .filter { candidate ->
+                    val sheet = workbook.sheets.iterator().asSequence()
+                        .firstOrNull { candidate ->
                             candidate.openStream().use { rows ->
-                                rows.anyMatch { row ->
-                                    (0 until row.cellCount).any { row.getCellText(it).isNotBlank() }
+                                rows.iterator().asSequence().any { row ->
+                                    (0 until row.getCellCount()).any { index ->
+                                        row.getCellText(index).isNotBlank()
+                                    }
                                 }
                             }
                         }
-                        .firstOrNull()
                         ?: error("Workbook tidak memiliki data.")
                     buildString {
                         sheet.openStream().use { rows ->
                             rows.forEach { row ->
-                                val cells = (0 until row.cellCount).map { index ->
+                                val cells = (0 until row.getCellCount()).map { index ->
                                     row.getCellText(index).replace("\t", " ")
                                         .replace("\r", " ").replace("\n", " ").trim()
                                 }
