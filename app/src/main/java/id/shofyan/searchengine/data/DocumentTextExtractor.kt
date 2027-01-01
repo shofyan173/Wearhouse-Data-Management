@@ -5,6 +5,7 @@ import android.net.Uri
 import org.apache.poi.ss.usermodel.WorkbookFactory
 import org.apache.poi.xwpf.usermodel.XWPFDocument
 import org.apache.poi.hwpf.HWPFDocument
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.text.PDFTextStripper
 import java.io.BufferedReader
@@ -14,6 +15,7 @@ import java.util.Locale
 /** Offline text/table extraction for common office documents and PDF. */
 class DocumentTextExtractor(private val context: Context) {
     fun extract(uri: Uri, displayName: String): String {
+        PDFBoxResourceLoader.init(context)
         val stream = context.contentResolver.openInputStream(uri)
             ?: error("File tidak dapat dibuka.")
         val ext = displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
