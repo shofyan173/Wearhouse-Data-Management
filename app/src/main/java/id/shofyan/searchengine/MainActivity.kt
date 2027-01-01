@@ -236,7 +236,7 @@ private fun SearchPage(
                         Text(item.name.ifBlank { item.code.ifBlank { "Data barang" } }, style = MaterialTheme.typography.titleMedium)
                         if (item.imei.isNotBlank()) Text("IMEI: " + item.imei)
                         if (item.code.isNotBlank()) Text("Kode Barang: " + item.code)
-                        if (item.entryDate.isNotBlank()) Text("Tanggal Masuk: " + formatDateForDisplay(item.entryDate))
+                        if (item.entryDate.isNotBlank()) Text("Tanggal Masuk: " + item.entryDate)
                         val dynamicValues = runCatching {
                             val json = JSONObject(item.extraJson)
                             json.keys().asSequence().map { key -> key to json.optString(key) }.toList()
@@ -445,12 +445,3 @@ private fun SettingsPage(apiKeyStore: ApiKeyStore) {
     }
 }
 
-
-private fun formatDateForDisplay(value: String): String {
-    val match = Regex("^(\\d{1,2})/(\\d{1,2})/(\\d{4})$").matchEntire(value.trim())
-        ?: return value
-    val month = match.groupValues[1].padStart(2, '0')
-    val day = match.groupValues[2].padStart(2, '0')
-    val year = match.groupValues[3]
-    return "$day/$month/$year"
-}
