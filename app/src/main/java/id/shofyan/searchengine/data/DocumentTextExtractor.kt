@@ -45,7 +45,7 @@ class DocumentTextExtractor(private val context: Context) {
                     }
                 }
                 "doc" -> HWPFDocument(it).use { doc ->
-                    doc.range.text
+                    doc.range.text()
                 }
                 "pdf" -> PDDocument.load(it).use { doc ->
                     PDFTextStripper().getText(doc)
