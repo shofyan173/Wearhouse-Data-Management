@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
+import androidx.room.withTransaction
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
@@ -51,6 +52,8 @@ class MainActivity : ComponentActivity() {
                     search = { term, datasetId -> database.searchDao().search(term, datasetId) },
                     recordCount = { datasetId -> database.searchDao().recordCount(datasetId) },
                     datasets = { database.searchDao().getDatasets() },
+                    datasetRecordCount = { id -> database.searchDao().countDatasetRecords(id) },
+                    deleteDataset = { id -> withContext(Dispatchers.IO) { database.withTransaction { database.searchDao().deleteDatasetRecords(id); database.searchDao().deleteDatasetColumns(id); database.searchDao().deleteDataset(id) } } },
                     importDocument = { uri, datasetName, onProgress ->
                         val fileName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
@@ -104,7 +107,9 @@ private fun SearchEngineApp(
     importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
-    apiKeyStore: ApiKeyStore
+    apiKeyStore: ApiKeyStore,
+    datasetRecordCount: suspend (Long) -> Long,
+    deleteDataset: suspend (Long) -> Unit
 ) {
     var page by remember { mutableStateOf(AppPage.SEARCH) }
     Scaffold(
@@ -122,7 +127,7 @@ private fun SearchEngineApp(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
                 AppPage.SEARCH -> SearchPage(search, recordCount, datasets)
-                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped)
+                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
         }
@@ -250,7 +255,10 @@ private fun SearchPage(
 private fun ImportPage(
     importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
-    saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult
+    saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
+    loadDatasets: suspend () -> List<DatasetEntity>,
+    datasetRecordCount: suspend (Long) -> Long,
+    deleteDataset: suspend (Long) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     var datasetName by remember { mutableStateOf("Data baru") }
@@ -260,6 +268,14 @@ private fun ImportPage(
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var mappedColumns by remember { mutableStateOf<List<String>>(emptyList()) }
     var mappedRows by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    var savedDatasets by remember { mutableStateOf<List<DatasetEntity>>(emptyList()) }
+    var selectedForDeletion by remember { mutableStateOf<DatasetEntity?>(null) }
+    var datasetCounts by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
+    suspend fun refreshSavedDatasets() {
+        savedDatasets = runCatching { loadDatasets() }.getOrDefault(emptyList())
+        datasetCounts = savedDatasets.associate { it.id to runCatching { datasetRecordCount(it.id) }.getOrDefault(0L) }
+    }
+    LaunchedEffect(Unit) { refreshSavedDatasets() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             selectedUri = uri
@@ -302,7 +318,7 @@ private fun ImportPage(
                     { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
                     { "Import gagal: ${it.message ?: "format file tidak valid"}" }
                 )
-                if (result.isSuccess) selectedUri = null
+                if (result.isSuccess) { selectedUri = null; refreshSavedDatasets() }
                 busy = false
             }
         }, enabled = !busy && selectedUri != null) { Text("Import langsung (offline)") }
@@ -341,7 +357,7 @@ private fun ImportPage(
                         { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
                         { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
                     )
-                    if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null }
+                    if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; refreshSavedDatasets() }
                     busy = false
                 }
             }, enabled = !busy) { Text("Konfirmasi & Simpan") }
@@ -353,6 +369,50 @@ private fun ImportPage(
         }
         Spacer(Modifier.height(12.dp))
         Text(status)
+        Spacer(Modifier.height(20.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(12.dp))
+        Text("Data import tersimpan", style = MaterialTheme.typography.titleMedium)
+        if (savedDatasets.isEmpty()) {
+            Text("Belum ada dataset yang tersimpan.", style = MaterialTheme.typography.bodySmall)
+        } else {
+            savedDatasets.forEach { dataset ->
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(dataset.name, style = MaterialTheme.typography.titleSmall)
+                            Text("${datasetCounts[dataset.id] ?: 0L} baris", style = MaterialTheme.typography.bodySmall)
+                        }
+                        TextButton(onClick = { selectedForDeletion = dataset }, enabled = !busy) {
+                            Text("Hapus", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        if (selectedForDeletion != null) {
+            AlertDialog(
+                onDismissRequest = { selectedForDeletion = null },
+                title = { Text("Hapus dataset?") },
+                text = { Text("Dataset '${selectedForDeletion?.name}' beserta seluruh baris dan struktur kolomnya akan dihapus permanen. Dataset lain tidak terpengaruh.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val target = selectedForDeletion ?: return@TextButton
+                        scope.launch {
+                            busy = true
+                            runCatching { deleteDataset(target.id) }
+                                .onSuccess { status = "Dataset '${target.name}' berhasil dihapus."; refreshSavedDatasets() }
+                                .onFailure { status = "Gagal menghapus dataset: ${it.message ?: "kesalahan database"}" }
+                            selectedForDeletion = null
+                            busy = false
+                        }
+                    }) { Text("Hapus permanen", color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { selectedForDeletion = null }) { Text("Batal") } }
+            )
+        }
         Spacer(Modifier.height(12.dp))
         Text("Parser lokal tersedia untuk XLS/XLSX, PDF berbasis teks, DOC, DOCX, CSV, dan TXT. PDF hasil scan memerlukan OCR. Periksa hasil setelah impor.")
     }
