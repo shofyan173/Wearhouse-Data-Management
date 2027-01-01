@@ -95,7 +95,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
             headers.forEachIndexed { idx, header ->
                 if (normalized[idx] !in fixedKeys) extras.put(header, row.getOrElse(idx) { "" }.trim())
             }
-            RecordEntity(datasetId = datasetId, code = value("kodebarang", "kode"),
+            RecordEntity(datasetId = 0L, code = value("kodebarang", "kode"),
                 name = value("namabarang", "nama"), imei = value("imei"),
                 entryDate = value("tanggalmasuk", "tanggal"), extraJson = extras.toString())
         }
