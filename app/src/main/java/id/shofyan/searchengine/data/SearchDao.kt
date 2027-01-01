@@ -49,8 +49,14 @@ interface SearchDao {
     @Query("SELECT * FROM datasets ORDER BY createdAt DESC")
     suspend fun getDatasets(): List<DatasetEntity>
 
+    @Query("SELECT * FROM dynamic_columns WHERE (:datasetId IS NULL OR datasetId = :datasetId) ORDER BY datasetId, position")
+    suspend fun getDynamicColumns(datasetId: Long? = null): List<DynamicColumnEntity>
+
     @Query("SELECT COUNT(*) FROM records WHERE datasetId = :datasetId")
     suspend fun countDatasetRecords(datasetId: Long): Long
+
+    @Query("SELECT * FROM records WHERE (:datasetId IS NULL OR datasetId = :datasetId) ORDER BY id ASC LIMIT :limit OFFSET :offset")
+    suspend fun getRecordsPage(datasetId: Long?, limit: Int, offset: Int): List<RecordEntity>
 
     @Query("DELETE FROM records WHERE datasetId = :datasetId")
     suspend fun deleteDatasetRecords(datasetId: Long)
