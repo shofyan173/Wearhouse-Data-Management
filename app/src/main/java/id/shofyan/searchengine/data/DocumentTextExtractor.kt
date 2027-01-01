@@ -6,8 +6,8 @@ import org.apache.poi.ss.usermodel.WorkbookFactory
 import org.apache.poi.xwpf.usermodel.XWPFDocument
 import org.apache.poi.hwpf.HWPFDocument
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
-import org.apache.pdfbox.pdmodel.PDDocument
-import org.apache.pdfbox.text.PDFTextStripper
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.Locale
@@ -27,9 +27,9 @@ class DocumentTextExtractor(private val context: Context) {
                             appendLine("# ${sheet.sheetName}")
                             for (row in sheet) {
                                 val cells = row.map { cell ->
-                                    cell.toString().replace("\\t", " ").replace("\\n", " ").trim()
+                                    cell.toString().replace("\t", " ").replace("\n", " ").trim()
                                 }
-                                appendLine(cells.joinToString("\\t"))
+                                appendLine(cells.joinToString("\t"))
                             }
                         }
                     }
@@ -39,7 +39,7 @@ class DocumentTextExtractor(private val context: Context) {
                         doc.paragraphs.forEach { appendLine(it.text) }
                         doc.tables.forEach { table ->
                             table.rows.forEach { row ->
-                                appendLine(row.tableCells.joinToString("\\t") { cell -> cell.text })
+                                appendLine(row.tableCells.joinToString("\t") { cell -> cell.text })
                             }
                         }
                     }
@@ -51,7 +51,7 @@ class DocumentTextExtractor(private val context: Context) {
                     PDFTextStripper().getText(doc)
                 }
                 "csv", "txt" -> BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText()
-                    .removePrefix("\\uFEFF")
+                    .removePrefix("\uFEFF")
                 else -> error("Format tidak didukung: .$ext")
             }
         }.also { require(it.isNotBlank()) { "Dokumen tidak memiliki teks yang dapat diekstrak." } }
