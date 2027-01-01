@@ -338,6 +338,13 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
             if (month !in 1..12 || day !in 1..31) return raw
             return "%02d/%02d/%s".format(Locale.ROOT, day, month, year)
         }
+        val serial = raw.toDoubleOrNull()
+        if (serial != null && serial >= 1.0 && serial <= 2_958_465.0) {
+            return runCatching {
+                java.time.LocalDate.of(1899, 12, 30).plusDays(kotlin.math.floor(serial).toLong())
+                    .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale("id", "ID")))
+            }.getOrDefault(raw)
+        }
         return raw
     }
 
