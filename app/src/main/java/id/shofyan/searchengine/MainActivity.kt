@@ -273,7 +273,11 @@ private fun ImportPage(
     var datasetCounts by remember { mutableStateOf<Map<Long, Long>>(emptyMap()) }
     suspend fun refreshSavedDatasets() {
         savedDatasets = runCatching { loadDatasets() }.getOrDefault(emptyList())
-        datasetCounts = savedDatasets.associate { it.id to runCatching { datasetRecordCount(it.id) }.getOrDefault(0L) }
+        val counts = mutableMapOf<Long, Long>()
+        for (dataset in savedDatasets) {
+            counts[dataset.id] = runCatching { datasetRecordCount(dataset.id) }.getOrDefault(0L)
+        }
+        datasetCounts = counts
     }
     LaunchedEffect(Unit) { refreshSavedDatasets() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
