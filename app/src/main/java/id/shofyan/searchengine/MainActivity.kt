@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
                     datasets = { database.searchDao().getDatasets() },
                     dynamicColumns = { datasetId -> database.searchDao().getDynamicColumns(datasetId) },
                     calculate = { column, datasetId, term, operation -> calculationEngine.calculateBoth(column, datasetId, term, operation) },
+                    calculateGrouped = { groupColumn, valueColumn, datasetId, term, operation -> calculationEngine.calculateGrouped(groupColumn, valueColumn, datasetId, term, operation) },
                     datasetRecordCount = { id -> database.searchDao().countDatasetRecords(id) },
                     deleteDataset = { id -> withContext(Dispatchers.IO) { database.withTransaction { database.searchDao().deleteDatasetRecords(id); database.searchDao().deleteDatasetColumns(id); database.searchDao().deleteDataset(id) } } },
                     importDocument = { uri, datasetName, onProgress ->
@@ -114,6 +115,7 @@ private fun SearchEngineApp(
     datasets: suspend () -> List<DatasetEntity>,
     dynamicColumns: suspend (Long?) -> List<DynamicColumnEntity>,
     calculate: suspend (String, Long?, String, CalculationOperation?) -> UniversalCalculationResult,
+    calculateGrouped: suspend (String, String, Long?, String, CalculationOperation) -> List<id.shofyan.searchengine.data.GroupCalculation>,
     importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
@@ -139,7 +141,7 @@ private fun SearchEngineApp(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
                 AppPage.SEARCH -> SearchPage(search, recordCount, datasets)
-                AppPage.ANALYSIS -> UniversalAnalysisPage(datasets, dynamicColumns, calculate)
+                AppPage.ANALYSIS -> UniversalAnalysisPage(datasets, dynamicColumns, calculate, calculateGrouped)
                 AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
