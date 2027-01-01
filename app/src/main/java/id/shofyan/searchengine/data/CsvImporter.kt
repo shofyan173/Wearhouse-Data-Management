@@ -32,17 +32,6 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         val headers = rows.first().map { it.trim() }
         require(headers.any { it.isNotBlank() }) { "Header kolom tidak ditemukan." }
         val normalized = headers.map(::normalize)
-        val datasetId = dao.insertDataset(DatasetEntity(name = datasetName, mode = "HYBRID"))
-        require(datasetId > 0) { "Dataset gagal dibuat." }
-        dao.insertColumns(headers.mapIndexed { index, header ->
-            DynamicColumnEntity(
-                datasetId = datasetId,
-                columnName = header.ifBlank { "Kolom ${index + 1}" },
-                normalizedName = normalized[index],
-                position = index
-            )
-        })
-
         val records = rows.drop(1).filter { row -> row.any { it.isNotBlank() } }.map { row ->
             val values = headers.indices.associate { index ->
                 headers[index].ifBlank { "Kolom ${index + 1}" } to row.getOrElse(index) { "" }.trim()
@@ -65,7 +54,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 extraJson = extras.toString()
             )
         }
-        records.chunked(500).forEach { dao.insertRecords(it) }
+        saveDataset(datasetName, headers, records)
         return CsvImportResult(datasetName, records.size, headers.size)
     }
 
@@ -95,12 +84,6 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         }
         val data = rows.drop(1).filter { it.any(String::isNotBlank) }
         require(data.isNotEmpty()) { "Tidak ada baris data setelah header." }
-        val datasetId = dao.insertDataset(DatasetEntity(name = datasetName, mode = "HYBRID"))
-        require(datasetId > 0) { "Dataset gagal dibuat." }
-        dao.insertColumns(headers.mapIndexed { index, header ->
-            DynamicColumnEntity(datasetId = datasetId, columnName = header,
-                normalizedName = normalize(header), position = index)
-        })
         val normalized = headers.map(::normalize)
         val fixedKeys = setOf("kodebarang", "kode", "namabarang", "nama", "imei", "tanggalmasuk", "tanggal")
         val records = data.map { row ->
@@ -118,6 +101,29 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         }
         records.chunked(500).forEach { dao.insertRecords(it) }
         return CsvImportResult(datasetName, records.size, headers.size)
+    }
+
+
+    private suspend fun saveDataset(
+        datasetName: String,
+        headers: List<String>,
+        records: List<RecordEntity>
+    ) {
+        database.withTransaction {
+            val datasetId = dao.insertDataset(DatasetEntity(name = datasetName, mode = "HYBRID"))
+            require(datasetId > 0) { "Dataset gagal dibuat." }
+            dao.insertColumns(headers.mapIndexed { index, header ->
+                DynamicColumnEntity(
+                    datasetId = datasetId,
+                    columnName = header.ifBlank { "Kolom ${index + 1}" },
+                    normalizedName = normalize(header),
+                    position = index
+                )
+            })
+            records.chunked(500).forEach { chunk ->
+                dao.insertRecords(chunk.map { it.copy(datasetId = datasetId) })
+            }
+        }
     }
 
     private fun normalize(value: String): String =
