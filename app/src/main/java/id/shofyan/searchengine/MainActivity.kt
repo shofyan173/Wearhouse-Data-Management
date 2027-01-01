@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 SearchEngineApp(
                     search = { term, datasetId -> database.searchDao().search(term, datasetId) },
+                    dynamicColumns = { datasetId -> database.searchDao().getDynamicColumns(datasetId) },
                     recordCount = { datasetId -> database.searchDao().recordCount(datasetId) },
                     datasets = { database.searchDao().getDatasets() },
                     dynamicColumns = { datasetId -> database.searchDao().getDynamicColumns(datasetId) },
@@ -115,6 +116,7 @@ private enum class AppPage { SEARCH, ANALYSIS, IMPORT, SETTINGS }
 @Composable
 private fun SearchEngineApp(
     search: suspend (String, Long?) -> List<RecordEntity>,
+    dynamicColumns: suspend (Long?) -> List<DynamicColumnEntity>,
     recordCount: suspend (Long?) -> Long,
     datasets: suspend () -> List<DatasetEntity>,
     dynamicColumns: suspend (Long?) -> List<DynamicColumnEntity>,
@@ -144,7 +146,7 @@ private fun SearchEngineApp(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
-                AppPage.SEARCH -> SearchPage(search, recordCount, datasets)
+                AppPage.SEARCH -> SearchPage(search, dynamicColumns, recordCount, datasets)
                 AppPage.ANALYSIS -> UniversalAnalysisPage(datasets, dynamicColumns, calculate, calculateGrouped)
                 AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
@@ -156,6 +158,7 @@ private fun SearchEngineApp(
 @Composable
 private fun SearchPage(
     search: suspend (String, Long?) -> List<RecordEntity>,
+    loadDynamicColumns: suspend (Long?) -> List<DynamicColumnEntity>,
     recordCount: suspend (Long?) -> Long,
     loadDatasets: suspend () -> List<DatasetEntity>
 ) {
@@ -164,6 +167,7 @@ private fun SearchPage(
     var total by remember { mutableLongStateOf(0L) }
     var loading by remember { mutableStateOf(false) }
     var datasets by remember { mutableStateOf<List<DatasetEntity>>(emptyList()) }
+    var columns by remember { mutableStateOf<List<DynamicColumnEntity>>(emptyList()) }
     var selectedDatasetId by remember { mutableStateOf<Long?>(null) }
     var datasetMenuExpanded by remember { mutableStateOf(false) }
     var scanMessage by remember { mutableStateOf<String?>(null) }
@@ -177,12 +181,32 @@ private fun SearchPage(
     LaunchedEffect(Unit) {
         datasets = runCatching { loadDatasets() }.getOrDefault(emptyList())
     }
+    LaunchedEffect(selectedDatasetId) {
+        columns = runCatching { loadDynamicColumns(selectedDatasetId) }.getOrDefault(emptyList())
+    }
     LaunchedEffect(term, selectedDatasetId) {
         loading = true
         delay(180)
         results = runCatching { search(term.trim(), selectedDatasetId) }.getOrDefault(emptyList())
         total = runCatching { recordCount(selectedDatasetId) }.getOrDefault(0L)
         loading = false
+    }
+    fun cellValue(record: RecordEntity, column: DynamicColumnEntity): String {
+        val normalized = column.normalizedName
+        return when (normalized) {
+            "kodebarang", "kode" -> record.code
+            "namabarang", "nama" -> record.name
+            "imei" -> record.imei
+            "tanggalmasuk", "tanggal" -> record.entryDate
+            else -> runCatching {
+                val json = JSONObject(record.extraJson)
+                val keys = json.keys().asSequence().toList()
+                val matching = keys.firstOrNull {
+                    it.lowercase().replace(Regex("[^a-z0-9]"), "") == normalized
+                }
+                if (matching != null) json.optString(matching, "") else ""
+            }.getOrDefault("")
+        }
     }
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Text("Search Engine", style = MaterialTheme.typography.headlineMedium)
@@ -192,26 +216,23 @@ private fun SearchPage(
             TextButton(onClick = { datasetMenuExpanded = true }) {
                 Text("Dataset: " + (datasets.firstOrNull { it.id == selectedDatasetId }?.name ?: "Semua dataset"))
             }
-            DropdownMenu(
-                expanded = datasetMenuExpanded,
-                onDismissRequest = { datasetMenuExpanded = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Semua dataset") },
-                    onClick = { selectedDatasetId = null; datasetMenuExpanded = false }
-                )
+            DropdownMenu(expanded = datasetMenuExpanded, onDismissRequest = { datasetMenuExpanded = false }) {
+                DropdownMenuItem(text = { Text("Semua dataset") }, onClick = {
+                    selectedDatasetId = null
+                    datasetMenuExpanded = false
+                })
                 datasets.forEach { dataset ->
-                    DropdownMenuItem(
-                        text = { Text(dataset.name) },
-                        onClick = { selectedDatasetId = dataset.id; datasetMenuExpanded = false }
-                    )
+                    DropdownMenuItem(text = { Text(dataset.name) }, onClick = {
+                        selectedDatasetId = dataset.id
+                        datasetMenuExpanded = false
+                    })
                 }
             }
         }
         OutlinedTextField(
             value = term, onValueChange = { term = it },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Cari IMEI, kode, nama, atau kolom lainnya") },
+            label = { Text("Cari di semua kolom dataset") },
             singleLine = true,
             trailingIcon = {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -246,22 +267,33 @@ private fun SearchPage(
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (results.isEmpty() && !loading) {
             Spacer(Modifier.height(24.dp))
-            Text(if (term.isBlank()) "Belum ada data. Impor file CSV untuk memulai." else "Data tidak ditemukan.")
+            Text(if (term.isBlank()) "Belum ada data. Impor file untuk memulai." else "Data tidak ditemukan.")
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(results, key = { it.id }) { item ->
+                val rowColumns = columns.filter { it.datasetId == item.datasetId }.sortedBy { it.position }
                 ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(item.name.ifBlank { item.code.ifBlank { "Data barang" } }, style = MaterialTheme.typography.titleMedium)
-                        if (item.imei.isNotBlank()) Text("IMEI: " + item.imei)
-                        if (item.code.isNotBlank()) Text("Kode Barang: " + item.code)
-                        if (item.entryDate.isNotBlank()) Text("Tanggal Masuk: " + item.entryDate)
-                        val dynamicValues = runCatching {
-                            val json = JSONObject(item.extraJson)
-                            json.keys().asSequence().map { key -> key to json.optString(key) }.toList()
-                        }.getOrDefault(emptyList())
-                        dynamicValues.forEach { (column, value) ->
-                            Text("$column: $value")
+                    Column(Modifier.padding(12.dp)) {
+                        Text(
+                            datasets.firstOrNull { it.id == item.datasetId }?.name ?: "Dataset",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            rowColumns.forEach { column ->
+                                Column(Modifier.widthIn(min = 120.dp, max = 220.dp)) {
+                                    Text(column.columnName, style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary, maxLines = 2)
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(cellValue(item, column), style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                            if (rowColumns.isEmpty()) {
+                                Text(item.name.ifBlank { item.code.ifBlank { item.imei.ifBlank { "Data" } } })
+                            }
                         }
                     }
                 }
