@@ -41,11 +41,11 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 val index = normalized.indexOfFirst { it in names }
                 return if (index >= 0) row.getOrElse(index) { "" }.trim() else ""
             }
-            val fixedKeys = setOf("kodebarang", "kode", "namabarang", "nama", "imei", "tanggalmasuk", "tanggal")
+            // Keep every source column in the dynamic payload as well as mapping
+            // familiar fields to the legacy searchable columns. This prevents custom
+            // columns from being discarded by the hybrid schema.
             val extras = JSONObject()
-            values.forEach { (key, value) ->
-                if (normalize(key) !in fixedKeys) extras.put(key, value)
-            }
+            values.forEach { (key, value) -> extras.put(key, value) }
             RecordEntity(
                 datasetId = 0L,
                 code = value("kodebarang", "kode"),
@@ -117,15 +117,16 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         val data = rows.drop(1).filter { it.any(String::isNotBlank) }
         require(data.isNotEmpty()) { "Tidak ada baris data setelah header." }
         val normalized = headers.map(::normalize)
-        val fixedKeys = setOf("kodebarang", "kode", "namabarang", "nama", "imei", "tanggalmasuk", "tanggal")
         val records = data.map { row ->
             fun value(vararg keys: String): String {
                 val idx = normalized.indexOfFirst { it in keys }
                 return if (idx >= 0) row.getOrElse(idx) { "" }.trim() else ""
             }
+            // Store all headers, not only columns outside the legacy fixed schema.
+            // The fixed fields remain populated for backward-compatible search.
             val extras = JSONObject()
             headers.forEachIndexed { idx, header ->
-                if (normalized[idx] !in fixedKeys) extras.put(header, row.getOrElse(idx) { "" }.trim())
+                extras.put(header, row.getOrElse(idx) { "" }.trim())
             }
             RecordEntity(datasetId = 0L, code = value("kodebarang", "kode"),
                 name = value("namabarang", "nama"), imei = value("imei"),
@@ -149,15 +150,15 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         require(rows.isNotEmpty()) { "Tidak ada baris data untuk disimpan." }
         val cleanHeaders = headers.mapIndexed { index, value -> value.trim().ifBlank { "Kolom ${index + 1}" } }
         val normalized = cleanHeaders.map(::normalize)
-        val fixedKeys = setOf("kodebarang", "kode", "namabarang", "nama", "imei", "tanggalmasuk", "tanggal")
         val records = rows.filter { row -> row.any { it.isNotBlank() } }.map { row ->
             fun value(vararg keys: String): String {
                 val index = normalized.indexOfFirst { it in keys }
                 return if (index >= 0) row.getOrElse(index) { "" }.trim() else ""
             }
+            // Preserve the complete imported row, including any additional columns.
             val extras = JSONObject()
             cleanHeaders.forEachIndexed { index, header ->
-                if (normalized[index] !in fixedKeys) extras.put(header, row.getOrElse(index) { "" }.trim())
+                extras.put(header, row.getOrElse(index) { "" }.trim())
             }
             RecordEntity(
                 datasetId = 0L,
