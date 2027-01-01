@@ -209,7 +209,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
      */
     private fun normalizeDate(value: String): String {
         val raw = value.trim()
-        val us = Regex("^(\\d{1,2})/(\\d{1,2})/(\\d{4})$").matchEntire(raw)
+        val us = Regex("^(\\d{1,2})/(\\d{1,2})/(\\d{2}|\\d{4})$").matchEntire(raw)
         if (us != null) {
             val month = us.groupValues[1].toIntOrNull() ?: return raw
             val day = us.groupValues[2].toIntOrNull() ?: return raw
