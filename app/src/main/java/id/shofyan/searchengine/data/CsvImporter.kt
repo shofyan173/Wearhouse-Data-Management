@@ -11,7 +11,8 @@ import java.util.Locale
 data class CsvImportResult(
     val datasetName: String,
     val importedRows: Int,
-    val columns: Int
+    val columns: Int,
+    val skippedDuplicates: Int = 0
 )
 
 /**
@@ -54,8 +55,9 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 extraJson = extras.toString()
             )
         }
-        saveDataset(datasetName, headers, records)
-        return CsvImportResult(datasetName, records.size, headers.size)
+        val (newRecords, skipped) = removeExistingDuplicates(records)
+        saveDataset(datasetName, headers, newRecords)
+        return CsvImportResult(datasetName, newRecords.size, headers.size, skipped)
     }
 
     suspend fun importExtractedText(text: String, datasetName: String, onProgress: (Int) -> Unit = {}): CsvImportResult {
@@ -100,8 +102,9 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 entryDate = value("tanggalmasuk", "tanggal"), extraJson = extras.toString())
         }
         onProgress(10)
-        saveDataset(datasetName, headers, records, onProgress)
-        return CsvImportResult(datasetName, records.size, headers.size)
+        val (newRecords, skipped) = removeExistingDuplicates(records)
+        saveDataset(datasetName, headers, newRecords, onProgress)
+        return CsvImportResult(datasetName, newRecords.size, headers.size, skipped)
     }
 
 
@@ -137,8 +140,38 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         }
         require(records.isNotEmpty()) { "Tidak ada baris data valid." }
         onProgress(10)
-        saveDataset(datasetName, cleanHeaders, records, onProgress)
-        return CsvImportResult(datasetName, records.size, cleanHeaders.size)
+        val (newRecords, skipped) = removeExistingDuplicates(records)
+        saveDataset(datasetName, cleanHeaders, newRecords, onProgress)
+        return CsvImportResult(datasetName, newRecords.size, cleanHeaders.size, skipped)
+    }
+
+    /**
+     * Compare complete row contents across every dataset. Header order and JSON key order
+     * do not affect equality. Existing records are never modified.
+     */
+    private suspend fun removeExistingDuplicates(
+        incoming: List<RecordEntity>
+    ): Pair<List<RecordEntity>, Int> {
+        val known = dao.getAllRecordsForDuplicateCheck()
+            .mapTo(HashSet()) { fingerprint(it) }
+        val uniqueIncoming = mutableListOf<RecordEntity>()
+        var skipped = 0
+        incoming.forEach { record ->
+            if (known.add(fingerprint(record))) uniqueIncoming += record else skipped++
+        }
+        return uniqueIncoming to skipped
+    }
+
+    private fun fingerprint(record: RecordEntity): String {
+        val extras = runCatching { JSONObject(record.extraJson) }.getOrDefault(JSONObject())
+        val keys = extras.keys().asSequence().toList().sorted()
+        val canonicalExtras = keys.joinToString("|") { key ->
+            "${key.trim().lowercase(Locale.ROOT)}=${extras.optString(key).trim()}"
+        }
+        return listOf(
+            record.code.trim(), record.name.trim(), record.imei.trim(),
+            record.entryDate.trim(), canonicalExtras
+        ).joinToString("\u001F")
     }
 
     private suspend fun saveDataset(
@@ -147,6 +180,10 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         records: List<RecordEntity>,
         onProgress: (Int) -> Unit = {}
     ) {
+        if (records.isEmpty()) {
+            onProgress(100)
+            return
+        }
         database.withTransaction {
             val datasetId = dao.insertDataset(DatasetEntity(name = datasetName, mode = "HYBRID"))
             require(datasetId > 0) { "Dataset gagal dibuat." }
