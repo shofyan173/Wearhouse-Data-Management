@@ -46,7 +46,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 if (normalize(key) !in fixedKeys) extras.put(key, value)
             }
             RecordEntity(
-                datasetId = datasetId,
+                datasetId = 0L,
                 code = value("kodebarang", "kode"),
                 name = value("namabarang", "nama"),
                 imei = value("imei"),
@@ -99,7 +99,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 name = value("namabarang", "nama"), imei = value("imei"),
                 entryDate = value("tanggalmasuk", "tanggal"), extraJson = extras.toString())
         }
-        records.chunked(500).forEach { dao.insertRecords(it) }
+        saveDataset(datasetName, headers, records)
         return CsvImportResult(datasetName, records.size, headers.size)
     }
 
