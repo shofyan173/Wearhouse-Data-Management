@@ -23,12 +23,14 @@ import id.shofyan.searchengine.data.CsvImporter
 import id.shofyan.searchengine.data.CsvImportResult
 import id.shofyan.searchengine.data.DocumentTextExtractor
 import id.shofyan.searchengine.data.RecordEntity
+import id.shofyan.searchengine.ai.GeminiImportAssistant
 import id.shofyan.searchengine.security.ApiKeyStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
         val keyStore = ApiKeyStore(this)
         val importer = CsvImporter(this, database)
         val extractor = DocumentTextExtractor(this)
+        val gemini = GeminiImportAssistant()
         setContent {
             MaterialTheme {
                 SearchEngineApp(
@@ -50,6 +53,31 @@ class MainActivity : ComponentActivity() {
                             val text = extractor.extract(uri, fileName)
                             importer.importExtractedText(text, datasetName)
                         }
+                    },
+                    mapWithGemini = { uri ->
+                        val apiKey = keyStore.read().orEmpty()
+                        require(apiKey.isNotBlank()) { "Simpan Gemini API Key terlebih dahulu di Pengaturan." }
+                        withContext(Dispatchers.IO) {
+                            val fileName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                                ?: "dokumen.txt"
+                            val text = extractor.extract(uri, fileName)
+                            val response = gemini.mapDocument(apiKey, "gemini-2.5-flash", text)
+                            val jsonText = response.trim().removePrefix("\\u0060\\u0060\\u0060json").removePrefix("\\u0060\\u0060\\u0060").removeSuffix("\\u0060\\u0060\\u0060").trim()
+                            val json = JSONObject(jsonText)
+                            val columnsJson = json.getJSONArray("columns")
+                            val rowsJson = json.getJSONArray("rows")
+                            val columns = (0 until columnsJson.length()).map { columnsJson.getString(it) }
+                            val rows = (0 until rowsJson.length()).map { rowIndex ->
+                                val row = rowsJson.getJSONArray(rowIndex)
+                                (0 until columns.size).map { colIndex -> if (colIndex < row.length()) row.optString(colIndex, "") else "" }
+                            }
+                            require(columns.isNotEmpty() && rows.isNotEmpty()) { "Gemini tidak menemukan tabel yang dapat diimpor." }
+                            columns to rows
+                        }
+                    },
+                    saveMapped = { name, columns, rows ->
+                        withContext(Dispatchers.IO) { importer.importStructured(name, columns, rows) }
                     },
                     apiKeyStore = keyStore
                 )
@@ -65,6 +93,8 @@ private fun SearchEngineApp(
     search: suspend (String) -> List<RecordEntity>,
     recordCount: suspend () -> Long,
     importDocument: suspend (Uri, String) -> CsvImportResult,
+    mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
+    saveMapped: suspend (String, List<String>, List<List<String>>) -> CsvImportResult,
     apiKeyStore: ApiKeyStore
 ) {
     var page by remember { mutableStateOf(AppPage.SEARCH) }
@@ -83,7 +113,7 @@ private fun SearchEngineApp(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
                 AppPage.SEARCH -> SearchPage(search, recordCount)
-                AppPage.IMPORT -> ImportPage(importDocument)
+                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
         }
@@ -147,13 +177,23 @@ private fun SearchPage(
 }
 
 @Composable
-private fun ImportPage(importDocument: suspend (Uri, String) -> CsvImportResult) {
+private fun ImportPage(
+    importDocument: suspend (Uri, String) -> CsvImportResult,
+    mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
+    saveMapped: suspend (String, List<String>, List<List<String>>) -> CsvImportResult
+) {
     val scope = rememberCoroutineScope()
     var datasetName by remember { mutableStateOf("Data baru") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Pilih XLS, XLSX, CSV, PDF, DOC, DOCX, atau TXT. Format tabel memerlukan baris header.") }
+    var selectedUri by remember { mutableStateOf<Uri?>(null) }
+    var mappedColumns by remember { mutableStateOf<List<String>>(emptyList()) }
+    var mappedRows by remember { mutableStateOf<List<List<String>>>(emptyList()) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
+            selectedUri = uri
+            mappedColumns = emptyList()
+            mappedRows = emptyList()
             scope.launch {
                 busy = true
                 status = "Membaca dan menyimpan data..."
@@ -188,6 +228,45 @@ private fun ImportPage(importDocument: suspend (Uri, String) -> CsvImportResult)
             Spacer(Modifier.width(8.dp))
             Text("Pilih dokumen")
         }
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = {
+            val uri = selectedUri
+            if (uri != null) scope.launch {
+                busy = true
+                status = "Gemini sedang membaca dan memetakan kolom..."
+                val result = runCatching { mapWithGemini(uri) }
+                result.onSuccess { (columns, rows) ->
+                    mappedColumns = columns
+                    mappedRows = rows
+                    status = "Preview siap: ${rows.size} baris dan ${columns.size} kolom. Periksa sebelum menyimpan."
+                }.onFailure { status = "Pemetaan Gemini gagal: ${it.message ?: "kesalahan tidak diketahui"}" }
+                busy = false
+            } else status = "Pilih dokumen terlebih dahulu."
+        }, enabled = !busy && selectedUri != null) { Text("Petakan dengan Gemini") }
+        if (mappedColumns.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text("Preview hasil pemetaan", style = MaterialTheme.typography.titleMedium)
+            Text("Kolom: ${mappedColumns.joinToString(" • ")}")
+            mappedRows.take(5).forEachIndexed { index, row ->
+                Text("${index + 1}. " + mappedColumns.indices.joinToString(" | ") { col ->
+                    "${mappedColumns[col]}: ${row.getOrElse(col) { "" }}"
+                }, style = MaterialTheme.typography.bodySmall)
+            }
+            if (mappedRows.size > 5) Text("...dan ${mappedRows.size - 5} baris lainnya")
+            Button(onClick = {
+                scope.launch {
+                    busy = true
+                    status = "Menyimpan hasil pemetaan..."
+                    val result = runCatching { saveMapped(datasetName.trim().ifBlank { "Data baru" }, mappedColumns, mappedRows) }
+                    status = result.fold(
+                        { "Berhasil menyimpan ${it.importedRows} baris dan ${it.columns} kolom ke dataset '${it.datasetName}'." },
+                        { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
+                    )
+                    if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null }
+                    busy = false
+                }
+            }, enabled = !busy) { Text("Konfirmasi & Simpan") }
+        }
         if (busy) {
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -218,6 +297,6 @@ private fun SettingsPage(apiKeyStore: ApiKeyStore) {
         Spacer(Modifier.height(12.dp))
         Text(message, color = MaterialTheme.colorScheme.secondary)
         Spacer(Modifier.height(16.dp))
-        Text("Pencarian dan import CSV berjalan offline. Gemini akan digunakan sebagai asisten pemetaan dokumen pada tahap integrasi API.")
+        Text("Pencarian dan import CSV berjalan offline. Gemini opsional untuk membantu pemetaan dokumen. Hasilnya ditampilkan sebagai preview dan hanya disimpan setelah dikonfirmasi.")
     }
 }
