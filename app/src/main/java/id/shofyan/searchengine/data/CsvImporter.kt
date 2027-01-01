@@ -35,7 +35,8 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         val normalized = headers.map(::normalize)
         val records = rows.drop(1).filter { row -> row.any { it.isNotBlank() } }.map { row ->
             val values = headers.indices.associate { index ->
-                headers[index].ifBlank { "Kolom ${index + 1}" } to row.getOrElse(index) { "" }.trim()
+                val header = headers[index].ifBlank { "Kolom ${index + 1}" }
+                header to normalizeImportedValue(header, row.getOrElse(index) { "" })
             }
             fun value(vararg names: String): String {
                 val index = normalized.indexOfFirst { it in names }
@@ -141,7 +142,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
             }
             val extras = JSONObject()
             headers.forEachIndexed { idx, header ->
-                extras.put(header, row.getOrElse(idx) { "" }.trim())
+                extras.put(header, normalizeImportedValue(header, row.getOrElse(idx) { "" }))
             }
             RecordEntity(
                 datasetId = 0L,
@@ -177,7 +178,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
             // Preserve the complete imported row, including any additional columns.
             val extras = JSONObject()
             cleanHeaders.forEachIndexed { index, header ->
-                extras.put(header, row.getOrElse(index) { "" }.trim())
+                extras.put(header, normalizeImportedValue(header, row.getOrElse(index) { "" }))
             }
             RecordEntity(
                 datasetId = 0L,
@@ -268,6 +269,51 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 onProgress(10 + (((index + 1) * 90f) / chunks.size).toInt())
             }
         }
+    }
+
+
+    /** Convert Excel date serials and format price columns for Indonesian display. */
+    private fun normalizeImportedValue(header: String, source: String): String {
+        val raw = source.trim()
+        if (raw.isEmpty()) return raw
+        val key = normalize(header)
+        val isDate = key.contains("tanggal") || key.contains("date") || key.contains("tgl") || key.contains("waktu")
+        if (isDate) {
+            normalizeDate(raw).takeIf { it != raw }?.let { return it }
+            val serial = raw.toDoubleOrNull()
+            if (serial != null && serial >= 1.0 && serial <= 2_958_465.0) {
+                return runCatching {
+                    java.time.LocalDate.of(1899, 12, 30).plusDays(kotlin.math.floor(serial).toLong())
+                        .format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale("id", "ID")))
+                }.getOrDefault(raw)
+            }
+            return raw
+        }
+        val isPrice = key.contains("harga") || key.contains("price") || key.contains("modal") ||
+            key.contains("jual") || key.contains("biaya") || key.contains("nominal") ||
+            key.contains("total") || key.contains("amount")
+        if (!isPrice) return raw
+        val number = parseLocalizedNumber(raw) ?: return raw
+        val formatter = java.text.NumberFormat.getNumberInstance(Locale("id", "ID"))
+        formatter.maximumFractionDigits = 2
+        formatter.minimumFractionDigits = 0
+        formatter.isGroupingUsed = true
+        return formatter.format(number)
+    }
+
+    private fun parseLocalizedNumber(source: String): Double? {
+        var value = source.trim().replace("Rp", "", ignoreCase = true)
+            .replace("IDR", "", ignoreCase = true).replace(Regex("\\s+"), "")
+        if (!Regex("^[+-]?[0-9][0-9,.]*$").matches(value)) return null
+        val comma = value.lastIndexOf(',')
+        val dot = value.lastIndexOf('.')
+        value = when {
+            comma >= 0 && dot >= 0 -> if (comma > dot) value.replace(".", "").replace(',', '.') else value.replace(",", "")
+            comma >= 0 -> value.replace(',', '.')
+            dot >= 0 && value.length - dot - 1 == 3 -> value.replace(".", "")
+            else -> value
+        }
+        return value.toDoubleOrNull()
     }
 
     /**
