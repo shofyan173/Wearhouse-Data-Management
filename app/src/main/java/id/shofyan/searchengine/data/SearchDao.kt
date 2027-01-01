@@ -16,6 +16,9 @@ interface SearchDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecords(records: List<RecordEntity>)
 
+    @Query("SELECT * FROM records")
+    suspend fun getAllRecordsForDuplicateCheck(): List<RecordEntity>
+
     @Query("""
         SELECT * FROM records
         WHERE (:datasetId IS NULL OR datasetId = :datasetId)
