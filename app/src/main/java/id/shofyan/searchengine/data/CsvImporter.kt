@@ -132,53 +132,31 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
     }
 
     suspend fun importExtractedText(text: String, datasetName: String, onProgress: (Int) -> Unit = {}): CsvImportResult {
-        val lines = text.lineSequence().map { it.trimEnd() }
-            .filter { it.isNotBlank() && !it.trimStart().startsWith("# ") }.toList()
-        require(lines.size >= 2) { "Dokumen harus memiliki header dan minimal satu baris data." }
-        val delimiter = listOf('\t', ';', ',').maxByOrNull { d -> lines.first().count { it == d } } ?: '\t'
-        fun split(line: String): List<String> = if (delimiter == '\t') line.split('\t') else {
-            val out = mutableListOf<String>(); val cell = StringBuilder(); var quoted = false; var i = 0
-            while (i < line.length) {
-                val ch = line[i]
-                when {
-                    ch == '"' && quoted && i + 1 < line.length && line[i + 1] == '"' -> { cell.append('"'); i++ }
-                    ch == '"' -> quoted = !quoted
-                    ch == delimiter && !quoted -> { out.add(cell.toString().trim()); cell.setLength(0) }
-                    else -> cell.append(ch)
-                }
-                i++
-            }
-            out.add(cell.toString().trim()); out
-        }
-        val rows = lines.map(::split)
-        val headers = rows.first().mapIndexed { i, value -> value.trim().ifBlank { "Kolom ${i + 1}" } }
-        require(headers.size >= 2 && headers.any { it.isNotBlank() }) {
-            "Tabel tidak terdeteksi. Gunakan file spreadsheet atau pemetaan Gemini untuk dokumen teks."
-        }
-        val data = rows.drop(1).filter { it.any(String::isNotBlank) }
-        require(data.isNotEmpty()) { "Tidak ada baris data setelah header." }
+        val (headers, data) = previewExtractedText(text)
         val normalized = headers.map(::normalize)
         val records = data.map { row ->
             fun value(vararg keys: String): String {
                 val idx = normalized.indexOfFirst { it in keys }
                 return if (idx >= 0) row.getOrElse(idx) { "" }.trim() else ""
             }
-            // Store all headers, not only columns outside the legacy fixed schema.
-            // The fixed fields remain populated for backward-compatible search.
             val extras = JSONObject()
             headers.forEachIndexed { idx, header ->
                 extras.put(header, row.getOrElse(idx) { "" }.trim())
             }
-            RecordEntity(datasetId = 0L, code = value("kodebarang", "kode"),
-                name = value("namabarang", "nama"), imei = value("imei"),
-                entryDate = normalizeDate(value("tanggalmasuk", "tanggal")), extraJson = extras.toString())
+            RecordEntity(
+                datasetId = 0L,
+                code = value("kodebarang", "kode"),
+                name = value("namabarang", "nama"),
+                imei = value("imei"),
+                entryDate = normalizeDate(value("tanggalmasuk", "tanggal")),
+                extraJson = extras.toString()
+            )
         }
         onProgress(10)
         val (newRecords, skipped) = removeExistingDuplicates(records)
         saveDataset(datasetName, headers, newRecords, onProgress)
         return CsvImportResult(datasetName, newRecords.size, headers.size, skipped)
     }
-
 
     /** Saves a Gemini-mapped table without losing any source columns. */
     suspend fun importStructured(
