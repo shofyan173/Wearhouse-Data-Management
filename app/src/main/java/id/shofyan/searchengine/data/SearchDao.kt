@@ -24,7 +24,15 @@ interface SearchDao {
            OR imei LIKE '%' || :term || '%'
            OR entryDate LIKE '%' || :term || '%'
            OR extraJson LIKE '%' || :term || '%'
-        ORDER BY id DESC
+        ORDER BY
+            CASE
+                WHEN :term != '' AND lower(code) = lower(:term) THEN 0
+                WHEN :term != '' AND lower(imei) = lower(:term) THEN 0
+                WHEN :term != '' AND lower(name) = lower(:term) THEN 0
+                WHEN :term != '' AND lower(entryDate) = lower(:term) THEN 1
+                ELSE 2
+            END,
+            id DESC
         LIMIT 100
     """)
     suspend fun search(term: String): List<RecordEntity>
