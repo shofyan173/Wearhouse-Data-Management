@@ -1,38 +1,33 @@
 # Search Engine Android
 
-Aplikasi pencarian data lokal dengan rancangan **offline-first** dan database hybrid (kolom tetap + kolom dinamis).
+Aplikasi pencarian data lokal Android dengan pendekatan offline-first dan database hybrid.
 
-## Status pembangunan
+## Fitur yang sudah masuk ke branch pengembangan
+- Android native Kotlin + Jetpack Compose.
+- Tiga halaman: Cari, Import, Pengaturan Gemini.
+- Room/SQLite untuk dataset, metadata kolom dinamis, dan record.
+- Pencarian lokal untuk kode, nama, IMEI, tanggal, serta data tambahan JSON.
+- Import CSV UTF-8 secara offline melalui pemilih dokumen Android.
+- Pemetaan otomatis header umum ke kolom tetap (Kode Barang, Nama Barang, IMEI, Tanggal Masuk).
+- Kolom lain disimpan sebagai data dinamis.
+- Penyimpanan Gemini API key terenkripsi dengan Android Keystore.
+- GitHub Actions untuk membangun APK debug.
 
-Fondasi Android awal sedang dibangun pada branch `feature/android-foundation`.
+## Belum selesai
+- Parser Excel XLS/XLSX, PDF, Word DOC/DOCX.
+- Preview, pemetaan manual, validasi dan deteksi duplikat sebelum import.
+- Progres import terukur, pembatalan, dan pemulihan proses.
+- Integrasi Gemini API untuk ekstraksi/pemetaan dokumen serta tes koneksi dan pilihan model.
+- Full-text search terindeks, filter dataset, ekspor dan pengujian performa skala besar.
 
-### Fondasi yang sudah dimasukkan
-- Android native dengan Kotlin dan Jetpack Compose.
-- Tiga halaman: Cari, Import, dan Pengaturan Gemini.
-- Room/SQLite sebagai penyimpanan lokal.
-- Struktur dataset, metadata kolom dinamis, dan record dengan kolom standar.
-- Pencarian lokal berdasarkan kode, nama, IMEI, tanggal, dan JSON data tambahan.
-- Penyimpanan Gemini API key menggunakan enkripsi AES-GCM dengan Android Keystore.
-- Workflow GitHub Actions untuk kompilasi APK debug.
+## Teknologi
+- Kotlin, Jetpack Compose, Room.
+- Minimum Android API 23.
+- JDK 17, Android Gradle Plugin 8.7.3, Gradle 8.9, compile SDK 35.
 
-### Tahap berikutnya
-1. Parser Excel, PDF, dan Word.
-2. Preview, pemetaan kolom tetap/dinamis, validasi, serta deteksi duplikat.
-3. Import bertahap dengan progres dan pemulihan jika proses terhenti.
-4. Integrasi Gemini untuk membantu ekstraksi dan pemetaan dokumen.
-5. Pencarian terindeks/FTS, filter dataset, dan ekspor hasil.
-6. Pengujian perangkat dan optimasi data besar.
+## Build
+Jalankan `gradle assembleDebug` dari root proyek dengan JDK 17 dan Android SDK Platform 35.
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Persyaratan teknis
-- Android minimum: API 23 (Android 6.0).
-- Target SDK: 35.
-- JDK: 17.
-- Android Gradle Plugin: 8.7.3.
-- Gradle: 8.9.
-
-## Build lokal
-Buka proyek di Android Studio (versi yang mendukung AGP 8.7.3), lalu jalankan task `assembleDebug`.
-
-APK debug dihasilkan di `app/build/outputs/apk/debug/app-debug.apk`.
-
-> Catatan: fondasi awal ini belum mengklaim parser dokumen atau pemanggilan Gemini sudah berfungsi. Fitur tersebut akan ditambahkan dan diuji pada tahap berikutnya.
+## Catatan
+Belum ada batas keras jumlah baris yang ditetapkan. Kapasitas aktual bergantung pada ruang penyimpanan dan performa perangkat. Import CSV saat ini membaca berkas ke memori sebelum pemrosesan; streaming/chunk parsing untuk berkas sangat besar masih perlu diterapkan.
