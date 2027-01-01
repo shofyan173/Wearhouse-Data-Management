@@ -59,7 +59,7 @@ class UniversalCalculationEngine(
             page.forEach { record ->
                 val raw = readColumn(record, columnName)
                 all.add(raw)
-                if (searchTerm.isBlank() || matches(record, searchTerm)) {
+                if (searchTerm.isBlank() || matchesFilter(record, searchTerm)) {
                     filtered.add(raw)
                 }
             }
@@ -109,7 +109,7 @@ class UniversalCalculationEngine(
             val page = dao.getRecordsAfterId(datasetId, lastId, pageSize)
             if (page.isEmpty()) break
             page.forEach { record ->
-                if (searchTerm.isNotBlank() && !matches(record, searchTerm)) return@forEach
+                if (searchTerm.isNotBlank() && !matchesFilter(record, searchTerm)) return@forEach
                 val key = readColumn(record, groupColumn).ifBlank { "(Kosong)" }
                 groups.getOrPut(key) { MutableAggregate() }.add(readColumn(record, valueColumn))
             }
@@ -138,16 +138,75 @@ class UniversalCalculationEngine(
         return key?.let { extras.optString(it, "").trim() }.orEmpty()
     }
 
-    private fun matches(record: RecordEntity, term: String): Boolean {
-        val query = term.trim().lowercase(Locale.ROOT)
-        if (query.isEmpty()) return true
-        if (record.code.contains(query, true) ||
+    /**
+     * Search syntax:
+     *   qty = 10, qty != 0, qty > 10, price >= 50000
+     *   name contains samsung, name startsWith A
+     *   qty between 10 and 20
+     * Without an operator, retain the original global text search.
+     */
+    private fun matchesFilter(record: RecordEntity, expression: String): Boolean {
+        val term = expression.trim()
+        if (term.isEmpty()) return true
+
+        val between = Regex("^(.+?)\\s+between\\s+(.+?)\\s+and\\s+(.+)$", RegexOption.IGNORE_CASE)
+            .matchEntire(term)
+        if (between != null) {
+            val actual = readColumn(record, between.groupValues[1].trim())
+            val value = parseComparableNumber(actual) ?: return false
+            val lower = parseComparableNumber(between.groupValues[2]) ?: return false
+            val upper = parseComparableNumber(between.groupValues[3]) ?: return false
+            return value >= minOf(lower, upper) && value <= maxOf(lower, upper)
+        }
+
+        val comparison = Regex("^(.+?)\\s*(>=|<=|!=|=|>|<|contains|startswith|endswith)\\s*(.*)$", RegexOption.IGNORE_CASE)
+            .matchEntire(term)
+        if (comparison != null) {
+            val column = comparison.groupValues[1].trim()
+            val operator = comparison.groupValues[2].lowercase(Locale.ROOT)
+            val expected = comparison.groupValues[3].trim().trim('"', '\\'')
+            if (column.isEmpty() || expected.isEmpty()) return false
+            val actual = readColumn(record, column)
+            val actualNumber = parseComparableNumber(actual)
+            val expectedNumber = parseComparableNumber(expected)
+            return when (operator) {
+                "=" -> if (actualNumber != null && expectedNumber != null) actualNumber == expectedNumber else actual.equals(expected, true)
+                "!=" -> if (actualNumber != null && expectedNumber != null) actualNumber != expectedNumber else !actual.equals(expected, true)
+                ">" -> actualNumber != null && expectedNumber != null && actualNumber > expectedNumber
+                "<" -> actualNumber != null && expectedNumber != null && actualNumber < expectedNumber
+                ">=" -> actualNumber != null && expectedNumber != null && actualNumber >= expectedNumber
+                "<=" -> actualNumber != null && expectedNumber != null && actualNumber <= expectedNumber
+                "contains" -> actual.contains(expected, true)
+                "startswith" -> actual.startsWith(expected, true)
+                "endswith" -> actual.endsWith(expected, true)
+                else -> false
+            }
+        }
+
+        val query = term.lowercase(Locale.ROOT)
+        return record.code.contains(query, true) ||
             record.name.contains(query, true) ||
             record.imei.contains(query, true) ||
             record.entryDate.contains(query, true) ||
             record.extraJson.contains(query, true)
-        ) return true
-        return false
+    }
+
+    private fun parseComparableNumber(source: String): Double? {
+        var value = source.trim()
+            .replace("Rp", "", ignoreCase = true)
+            .replace("IDR", "", ignoreCase = true)
+            .replace(Regex("\\s+"), "")
+        if (value.isBlank()) return null
+        if (!Regex("^[+-]?[0-9][0-9,.]*$").matches(value)) return null
+        val comma = value.lastIndexOf(',')
+        val dot = value.lastIndexOf('.')
+        value = when {
+            comma >= 0 && dot >= 0 -> if (comma > dot) value.replace(".", "").replace(',', '.') else value.replace(",", "")
+            comma >= 0 -> value.replace(',', '.')
+            dot >= 0 && value.length - dot - 1 == 3 -> value.replace(".", "")
+            else -> value
+        }
+        return value.toDoubleOrNull()
     }
 
     private fun normalize(value: String): String =
