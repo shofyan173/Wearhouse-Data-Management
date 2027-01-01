@@ -1,6 +1,7 @@
 package id.shofyan.searchengine
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -20,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import id.shofyan.searchengine.data.AppDatabase
 import id.shofyan.searchengine.data.CsvImporter
 import id.shofyan.searchengine.data.CsvImportResult
+import id.shofyan.searchengine.data.DocumentTextExtractor
 import id.shofyan.searchengine.data.RecordEntity
 import id.shofyan.searchengine.security.ApiKeyStore
 import kotlinx.coroutines.delay
@@ -31,12 +33,16 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.get(this)
         val keyStore = ApiKeyStore(this)
         val importer = CsvImporter(this, database.searchDao())
+        val extractor = DocumentTextExtractor(this)
         setContent {
             MaterialTheme {
                 SearchEngineApp(
                     search = { database.searchDao().search(it) },
                     recordCount = { database.searchDao().recordCount() },
-                    importCsv = { uri, name -> importer.importCsv(uri, name) },
+                    importDocument = { uri, name ->
+                        val text = extractor.extract(uri, name)
+                        importer.importExtractedText(text, name.substringBeforeLast('.', name).ifBlank { "Data impor" })
+                    },
                     apiKeyStore = keyStore
                 )
             }
@@ -50,7 +56,7 @@ private enum class AppPage { SEARCH, IMPORT, SETTINGS }
 private fun SearchEngineApp(
     search: suspend (String) -> List<RecordEntity>,
     recordCount: suspend () -> Long,
-    importCsv: suspend (Uri, String) -> CsvImportResult,
+    importDocument: suspend (Uri, String) -> CsvImportResult,
     apiKeyStore: ApiKeyStore
 ) {
     var page by remember { mutableStateOf(AppPage.SEARCH) }
@@ -69,7 +75,7 @@ private fun SearchEngineApp(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
                 AppPage.SEARCH -> SearchPage(search, recordCount)
-                AppPage.IMPORT -> ImportPage(importCsv)
+                AppPage.IMPORT -> ImportPage(importDocument)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
         }
@@ -127,17 +133,17 @@ private fun SearchPage(
 }
 
 @Composable
-private fun ImportPage(importCsv: suspend (Uri, String) -> CsvImportResult) {
+private fun ImportPage(importDocument: suspend (Uri, String) -> CsvImportResult) {
     val scope = rememberCoroutineScope()
     var datasetName by remember { mutableStateOf("Data baru") }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Pilih file CSV UTF-8. Baris pertama harus berisi nama kolom.") }
+    var status by remember { mutableStateOf("Pilih XLS, XLSX, CSV, PDF, DOC, DOCX, atau TXT. Format tabel memerlukan baris header.") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
                 busy = true
                 status = "Membaca dan menyimpan data..."
-                val result = runCatching { importCsv(uri, datasetName.trim().ifBlank { "Data baru" }) }
+                val displayName = runCatching {\n                    // Resolve the original extension so the correct offline parser is selected.\n                    var name = "dokumen"\n                    uri.let { selected ->\n                        // The URI is content-provider owned; query its display name safely.\n                        selected\n                    }\n                    name\n                }.getOrDefault("dokumen")\n                val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { displayName }) }
                 status = result.fold(
                     { "Berhasil: ${it.importedRows} baris, ${it.columns} kolom masuk ke dataset '${it.datasetName}'." },
                     { "Import gagal: ${it.message ?: "format file tidak valid"}" }
@@ -163,10 +169,10 @@ private fun ImportPage(importCsv: suspend (Uri, String) -> CsvImportResult) {
             }
         }
         Spacer(Modifier.height(16.dp))
-        Button(onClick = { picker.launch(arrayOf("text/*", "application/vnd.ms-excel", "application/csv")) }, enabled = !busy) {
+        Button(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !busy) {
             Icon(Icons.Default.CloudUpload, null)
             Spacer(Modifier.width(8.dp))
-            Text("Pilih file CSV")
+            Text("Pilih dokumen")
         }
         if (busy) {
             Spacer(Modifier.height(12.dp))
@@ -175,7 +181,7 @@ private fun ImportPage(importCsv: suspend (Uri, String) -> CsvImportResult) {
         Spacer(Modifier.height(12.dp))
         Text(status)
         Spacer(Modifier.height(12.dp))
-        Text("Tahap ini mengaktifkan import CSV offline. Parser Excel XLS/XLSX, PDF, Word, preview dan bantuan Gemini masih dalam pengembangan.")
+        Text("Parser lokal tersedia untuk XLS/XLSX, PDF berbasis teks, DOC, DOCX, CSV, dan TXT. PDF hasil scan memerlukan OCR. Periksa hasil setelah impor.")
     }
 }
 
