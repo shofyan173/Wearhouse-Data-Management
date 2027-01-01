@@ -44,10 +44,10 @@ class UniversalCalculationEngine(
 
         val all = MutableAggregate()
         val filtered = MutableAggregate()
-        var offset = 0
+        var lastId = 0L
 
         while (true) {
-            val page = dao.getRecordsPage(datasetId, pageSize, offset)
+            val page = dao.getRecordsAfterId(datasetId, lastId, pageSize)
             if (page.isEmpty()) break
 
             page.forEach { record ->
@@ -58,7 +58,7 @@ class UniversalCalculationEngine(
                 }
             }
 
-            offset += page.size
+            lastId = page.last().id
             if (page.size < pageSize) break
         }
 
@@ -164,13 +164,16 @@ class UniversalCalculationEngine(
             var value = source.trim()
                 .replace("Rp", "", ignoreCase = true)
                 .replace("IDR", "", ignoreCase = true)
+                .replace("$", "")
+                .replace("€", "")
+                .replace("£", "")
+                .replace("¥", "")
                 .replace(Regex("\\s+"), "")
-                .replace(Regex("[^0-9, .()\\-+]"), "")
-                .replace(" ", "")
             if (value.isBlank()) return null
 
             val negativeByParentheses = value.startsWith("(") && value.endsWith(")")
             value = value.removePrefix("(").removeSuffix(")")
+            if (!Regex("^[+-]?[0-9][0-9,.]*$").matches(value)) return null
             val comma = value.lastIndexOf(',')
             val dot = value.lastIndexOf('.')
             value = when {
