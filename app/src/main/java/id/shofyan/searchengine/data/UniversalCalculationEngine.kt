@@ -15,7 +15,12 @@ data class ScopeCalculation(
     val supported: Boolean
 )
 
-data class UniversalCalculationResult(
+
+data class GroupCalculation(
+    val groupValue: String,
+    val result: ScopeCalculation
+)
+\ndata class UniversalCalculationResult(
     val columnName: String,
     val detectedType: DetectedColumnType,
     val automaticOperation: CalculationOperation,
@@ -81,6 +86,39 @@ class UniversalCalculationEngine(
             allData = all.toResult(operation),
             filteredData = filtered.toResult(operation)
         )
+    }
+
+    /**
+     * Groups rows by a selected column and calculates an aggregate for another column.
+     * Results are capped to protect the UI from rendering an unbounded number of groups.
+     */
+    suspend fun calculateGrouped(
+        groupColumn: String,
+        valueColumn: String,
+        datasetId: Long? = null,
+        searchTerm: String = "",
+        operation: CalculationOperation = CalculationOperation.SUM,
+        limit: Int = 200
+    ): List<GroupCalculation> {
+        require(groupColumn.isNotBlank()) { "Pilih kolom pengelompokan." }
+        require(valueColumn.isNotBlank()) { "Pilih kolom yang dihitung." }
+        val groups = linkedMapOf<String, MutableAggregate>()
+        var lastId = 0L
+        while (true) {
+            val page = dao.getRecordsAfterId(datasetId, lastId, pageSize)
+            if (page.isEmpty()) break
+            page.forEach { record ->
+                if (searchTerm.isNotBlank() && !matches(record, searchTerm)) return@forEach
+                val key = readColumn(record, groupColumn).ifBlank { "(Kosong)" }
+                groups.getOrPut(key) { MutableAggregate() }.add(readColumn(record, valueColumn))
+            }
+            lastId = page.last().id
+            if (page.size < pageSize) break
+        }
+        return groups.entries
+            .sortedByDescending { it.value.matchedRows }
+            .take(limit.coerceIn(1, 500))
+            .map { GroupCalculation(it.key, it.value.toResult(operation)) }
     }
 
     private fun readColumn(record: RecordEntity, requestedName: String): String {
