@@ -58,7 +58,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         return CsvImportResult(datasetName, records.size, headers.size)
     }
 
-    suspend fun importExtractedText(text: String, datasetName: String): CsvImportResult {
+    suspend fun importExtractedText(text: String, datasetName: String, onProgress: (Int) -> Unit = {}): CsvImportResult {
         val lines = text.lineSequence().map { it.trimEnd() }
             .filter { it.isNotBlank() && !it.trimStart().startsWith("# ") }.toList()
         require(lines.size >= 2) { "Dokumen harus memiliki header dan minimal satu baris data." }
@@ -99,7 +99,8 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 name = value("namabarang", "nama"), imei = value("imei"),
                 entryDate = value("tanggalmasuk", "tanggal"), extraJson = extras.toString())
         }
-        saveDataset(datasetName, headers, records)
+        onProgress(10)
+        saveDataset(datasetName, headers, records, onProgress)
         return CsvImportResult(datasetName, records.size, headers.size)
     }
 
@@ -108,7 +109,8 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
     suspend fun importStructured(
         datasetName: String,
         headers: List<String>,
-        rows: List<List<String>>
+        rows: List<List<String>>,
+        onProgress: (Int) -> Unit = {}
     ): CsvImportResult {
         require(headers.isNotEmpty() && headers.any { it.isNotBlank() }) { "Kolom hasil pemetaan kosong." }
         require(rows.isNotEmpty()) { "Tidak ada baris data untuk disimpan." }
@@ -134,14 +136,16 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
             )
         }
         require(records.isNotEmpty()) { "Tidak ada baris data valid." }
-        saveDataset(datasetName, cleanHeaders, records)
+        onProgress(10)
+        saveDataset(datasetName, cleanHeaders, records, onProgress)
         return CsvImportResult(datasetName, records.size, cleanHeaders.size)
     }
 
     private suspend fun saveDataset(
         datasetName: String,
         headers: List<String>,
-        records: List<RecordEntity>
+        records: List<RecordEntity>,
+        onProgress: (Int) -> Unit = {}
     ) {
         database.withTransaction {
             val datasetId = dao.insertDataset(DatasetEntity(name = datasetName, mode = "HYBRID"))
@@ -154,8 +158,10 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                     position = index
                 )
             })
-            records.chunked(500).forEach { chunk ->
+            val chunks = records.chunked(500)
+            chunks.forEachIndexed { index, chunk ->
                 dao.insertRecords(chunk.map { it.copy(datasetId = datasetId) })
+                onProgress(10 + (((index + 1) * 90f) / chunks.size).toInt())
             }
         }
     }
