@@ -61,6 +61,7 @@ internal fun UniversalAnalysisPage(
     var datasetMenu by remember { mutableStateOf(false) }
     var columnMenu by remember { mutableStateOf(false) }
     var operationMenu by remember { mutableStateOf(false) }
+    var groupMenu by remember { mutableStateOf(false) }
     var groupColumn by remember { mutableStateOf("") }
     var groupedResults by remember { mutableStateOf<List<GroupCalculation>>(emptyList()) }
     var groupBusy by remember { mutableStateOf(false) }
@@ -174,13 +175,13 @@ internal fun UniversalAnalysisPage(
         }
         Column {
             Text("Pengelompokan (GROUP BY)", style = MaterialTheme.typography.labelLarge)
-            OutlinedButton(onClick = { columnMenu = true }, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { groupMenu = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(groupColumn.ifBlank { "Tidak dikelompokkan" })
             }
-            DropdownMenu(expanded = columnMenu, onDismissRequest = { columnMenu = false }) {
-                DropdownMenuItem(text = { Text("Tidak dikelompokkan") }, onClick = { groupColumn = ""; groupedResults = emptyList(); columnMenu = false })
+            DropdownMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }) {
+                DropdownMenuItem(text = { Text("Tidak dikelompokkan") }, onClick = { groupColumn = ""; groupedResults = emptyList(); groupMenu = false })
                 availableColumns.forEach { column ->
-                    DropdownMenuItem(text = { Text(column) }, onClick = { groupColumn = column; groupedResults = emptyList(); columnMenu = false })
+                    DropdownMenuItem(text = { Text(column) }, onClick = { groupColumn = column; groupedResults = emptyList(); groupMenu = false })
                 }
             }
             OutlinedButton(
