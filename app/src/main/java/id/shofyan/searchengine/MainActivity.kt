@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
                                 ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
                                 ?: "dokumen.txt"
                             val text = extractor.extract(uri, fileName)
-                            val response = gemini.mapDocument(apiKey, "gemini-2.5-flash", text)
+                            val response = gemini.mapDocument(apiKey, "gemini-3.5-flash", text)
                             val jsonText = response.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
                             val json = JSONObject(jsonText)
                             val columnsJson = json.getJSONArray("columns")
