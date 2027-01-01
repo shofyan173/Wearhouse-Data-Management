@@ -18,7 +18,7 @@ data class CsvImportResult(
  * and maps familiar inventory headers into the fixed fields when present.
  */
 class CsvImporter(private val context: Context, private val dao: SearchDao) {
-    suspend fun import(uri: Uri, datasetName: String): CsvImportResult {
+    suspend fun importCsv(uri: Uri, datasetName: String): CsvImportResult {
         val input = context.contentResolver.openInputStream(uri)
             ?: error("File tidak dapat dibuka.")
         val rows = input.use { stream ->
