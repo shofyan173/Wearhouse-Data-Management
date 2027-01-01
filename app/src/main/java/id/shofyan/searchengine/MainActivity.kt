@@ -44,13 +44,15 @@ class MainActivity : ComponentActivity() {
                 SearchEngineApp(
                     search = { database.searchDao().search(it) },
                     recordCount = { database.searchDao().recordCount() },
-                    importDocument = { uri, datasetName ->
+                    importDocument = { uri, datasetName, onProgress ->
                         val fileName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
                             ?: "dokumen.txt"
                         withContext(Dispatchers.IO) {
+                            onProgress(5)
                             val text = extractor.extract(uri, fileName)
-                            importer.importExtractedText(text, datasetName)
+                            onProgress(10)
+                            importer.importExtractedText(text, datasetName, onProgress)
                         }
                     },
                     mapWithGemini = { uri ->
@@ -75,8 +77,8 @@ class MainActivity : ComponentActivity() {
                             columns to rows
                         }
                     },
-                    saveMapped = { name, columns, rows ->
-                        withContext(Dispatchers.IO) { importer.importStructured(name, columns, rows) }
+                    saveMapped = { name, columns, rows, onProgress ->
+                        withContext(Dispatchers.IO) { importer.importStructured(name, columns, rows, onProgress) }
                     },
                     apiKeyStore = keyStore
                 )
@@ -91,9 +93,9 @@ private enum class AppPage { SEARCH, IMPORT, SETTINGS }
 private fun SearchEngineApp(
     search: suspend (String) -> List<RecordEntity>,
     recordCount: suspend () -> Long,
-    importDocument: suspend (Uri, String) -> CsvImportResult,
+    importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
-    saveMapped: suspend (String, List<String>, List<List<String>>) -> CsvImportResult,
+    saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
     apiKeyStore: ApiKeyStore
 ) {
     var page by remember { mutableStateOf(AppPage.SEARCH) }
@@ -179,11 +181,12 @@ private fun SearchPage(
 private fun ImportPage(
     importDocument: suspend (Uri, String) -> CsvImportResult,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
-    saveMapped: suspend (String, List<String>, List<List<String>>) -> CsvImportResult
+    saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult
 ) {
     val scope = rememberCoroutineScope()
     var datasetName by remember { mutableStateOf("Data baru") }
     var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("Pilih XLS, XLSX, CSV, PDF, DOC, DOCX, atau TXT. Format tabel memerlukan baris header.") }
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var mappedColumns by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -223,8 +226,9 @@ private fun ImportPage(
             val uri = selectedUri
             if (uri != null) scope.launch {
                 busy = true
+                progress = 0
                 status = "Membaca dan menyimpan data secara lokal..."
-                val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { "Data baru" }) }
+                val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { "Data baru" }) { progress = it.coerceIn(0, 100) } }
                 status = result.fold(
                     { "Berhasil: ${it.importedRows} baris, ${it.columns} kolom masuk ke dataset '${it.datasetName}'." },
                     { "Import gagal: ${it.message ?: "format file tidak valid"}" }
@@ -261,8 +265,9 @@ private fun ImportPage(
             Button(onClick = {
                 scope.launch {
                     busy = true
+                    progress = 0
                     status = "Menyimpan hasil pemetaan..."
-                    val result = runCatching { saveMapped(datasetName.trim().ifBlank { "Data baru" }, mappedColumns, mappedRows) }
+                    val result = runCatching { saveMapped(datasetName.trim().ifBlank { "Data baru" }, mappedColumns, mappedRows) { progress = it.coerceIn(0, 100) } }
                     status = result.fold(
                         { "Berhasil menyimpan ${it.importedRows} baris dan ${it.columns} kolom ke dataset '${it.datasetName}'." },
                         { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
@@ -274,7 +279,8 @@ private fun ImportPage(
         }
         if (busy) {
             Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+            Text("$progress%", style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(12.dp))
         Text(status)
