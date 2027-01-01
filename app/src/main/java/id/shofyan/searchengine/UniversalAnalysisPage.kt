@@ -35,6 +35,7 @@ import id.shofyan.searchengine.data.CalculationOperation
 import id.shofyan.searchengine.data.DatasetEntity
 import id.shofyan.searchengine.data.DetectedColumnType
 import id.shofyan.searchengine.data.DynamicColumnEntity
+import id.shofyan.searchengine.data.GroupCalculation
 import id.shofyan.searchengine.data.UniversalCalculationResult
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
@@ -44,7 +45,8 @@ import java.util.Locale
 internal fun UniversalAnalysisPage(
     loadDatasets: suspend () -> List<DatasetEntity>,
     loadColumns: suspend (Long?) -> List<DynamicColumnEntity>,
-    calculate: suspend (String, Long?, String, CalculationOperation?) -> UniversalCalculationResult
+    calculate: suspend (String, Long?, String, CalculationOperation?) -> UniversalCalculationResult,
+    calculateGrouped: suspend (String, String, Long?, String, CalculationOperation) -> List<GroupCalculation>
 ) {
     val scope = rememberCoroutineScope()
     var datasets by remember { mutableStateOf<List<DatasetEntity>>(emptyList()) }
@@ -59,6 +61,9 @@ internal fun UniversalAnalysisPage(
     var datasetMenu by remember { mutableStateOf(false) }
     var columnMenu by remember { mutableStateOf(false) }
     var operationMenu by remember { mutableStateOf(false) }
+    var groupColumn by remember { mutableStateOf("") }
+    var groupedResults by remember { mutableStateOf<List<GroupCalculation>>(emptyList()) }
+    var groupBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         datasets = runCatching { loadDatasets() }.getOrDefault(emptyList())
@@ -161,12 +166,46 @@ internal fun UniversalAnalysisPage(
             Text(if (busy) "Menghitung..." else "Hitung data")
         }
 
-        if (busy) androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        if (busy || groupBusy) androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         error?.let {
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                 Text(it, modifier = Modifier.padding(14.dp), color = MaterialTheme.colorScheme.onErrorContainer)
             }
         }
+        Column {
+            Text("Pengelompokan (GROUP BY)", style = MaterialTheme.typography.labelLarge)
+            OutlinedButton(onClick = { columnMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(groupColumn.ifBlank { "Tidak dikelompokkan" })
+            }
+            DropdownMenu(expanded = columnMenu, onDismissRequest = { columnMenu = false }) {
+                DropdownMenuItem(text = { Text("Tidak dikelompokkan") }, onClick = { groupColumn = ""; groupedResults = emptyList(); columnMenu = false })
+                availableColumns.forEach { column ->
+                    DropdownMenuItem(text = { Text(column) }, onClick = { groupColumn = column; groupedResults = emptyList(); columnMenu = false })
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    scope.launch {
+                        groupBusy = true
+                        runCatching {
+                            calculateGrouped(groupColumn, selectedColumn, selectedDatasetId, searchTerm.trim(), selectedOperation ?: CalculationOperation.SUM)
+                        }.onSuccess { groupedResults = it }
+                            .onFailure { error = it.message ?: "Pengelompokan gagal." }
+                        groupBusy = false
+                    }
+                },
+                enabled = !groupBusy && groupColumn.isNotBlank() && selectedColumn.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Hitung per kelompok") }
+        }
+        if (groupedResults.isNotEmpty()) {
+            Text("Hasil GROUP BY", style = MaterialTheme.typography.titleLarge)
+            Text("Maksimal 200 kelompok ditampilkan, diurutkan dari jumlah baris terbanyak.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            groupedResults.forEach { group ->
+                CalculationResultCard(group.groupValue, group.result, Color(0xFFF1F0FF), Color(0xFF493D8F))
+            }
+        }
+
         result?.let { data ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
