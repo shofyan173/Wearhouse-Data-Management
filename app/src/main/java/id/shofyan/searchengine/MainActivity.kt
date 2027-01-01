@@ -13,9 +13,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import id.shofyan.searchengine.data.AppDatabase
@@ -31,6 +33,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -137,6 +142,14 @@ private fun SearchPage(
     var datasets by remember { mutableStateOf<List<DatasetEntity>>(emptyList()) }
     var selectedDatasetId by remember { mutableStateOf<Long?>(null) }
     var datasetMenuExpanded by remember { mutableStateOf(false) }
+    var scanMessage by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val barcodeOptions = remember {
+        GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
+            .enableAutoZoom()
+            .build()
+    }
     LaunchedEffect(Unit) {
         datasets = runCatching { loadDatasets() }.getOrDefault(emptyList())
     }
@@ -176,8 +189,34 @@ private fun SearchPage(
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Cari IMEI, kode, nama, atau kolom lainnya") },
             singleLine = true,
-            trailingIcon = { Icon(Icons.Default.Search, "Cari") }
+            trailingIcon = {
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Icon(Icons.Default.Search, contentDescription = "Cari")
+                    IconButton(onClick = {
+                        scanMessage = "Membuka pemindai barcode..."
+                        GmsBarcodeScanning.getClient(context, barcodeOptions).startScan()
+                            .addOnSuccessListener { barcode ->
+                                val value = barcode.rawValue?.trim().orEmpty()
+                                if (value.isNotEmpty()) {
+                                    term = value
+                                    scanMessage = "Kode terbaca. Pencarian otomatis dijalankan."
+                                } else {
+                                    scanMessage = "Barcode tidak berisi teks yang dapat dicari."
+                                }
+                            }
+                            .addOnCanceledListener { scanMessage = null }
+                            .addOnFailureListener { error ->
+                                scanMessage = "Pemindai gagal: ${error.localizedMessage ?: "coba lagi"}"
+                            }
+                    }) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = "Pindai barcode atau QR Code")
+                    }
+                }
+            }
         )
+        if (scanMessage != null) {
+            Text(scanMessage!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        }
         Spacer(Modifier.height(10.dp))
         Text("Total data tersimpan: $total")
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
