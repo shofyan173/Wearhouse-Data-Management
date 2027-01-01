@@ -152,8 +152,17 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
     private suspend fun removeExistingDuplicates(
         incoming: List<RecordEntity>
     ): Pair<List<RecordEntity>, Int> {
-        val known = dao.getAllRecordsForDuplicateCheck()
-            .mapTo(HashSet()) { fingerprint(it) }
+        // Read existing records in bounded pages instead of materializing the whole database.
+        val known = HashSet<String>()
+        var afterId = 0L
+        while (true) {
+            val page = dao.getRecordsAfterId(datasetId = null, afterId = afterId, limit = 500)
+            if (page.isEmpty()) break
+            page.forEach { known.add(fingerprint(it)) }
+            afterId = page.last().id
+            if (page.size < 500) break
+        }
+
         val uniqueIncoming = mutableListOf<RecordEntity>()
         var skipped = 0
         incoming.forEach { record ->
