@@ -39,9 +39,12 @@ class MainActivity : ComponentActivity() {
                 SearchEngineApp(
                     search = { database.searchDao().search(it) },
                     recordCount = { database.searchDao().recordCount() },
-                    importDocument = { uri, name ->
-                        val text = extractor.extract(uri, name)
-                        importer.importExtractedText(text, name.substringBeforeLast('.', name).ifBlank { "Data impor" })
+                    importDocument = { uri, datasetName ->
+                        val fileName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                            ?: "dokumen.txt"
+                        val text = extractor.extract(uri, fileName)
+                        importer.importExtractedText(text, datasetName)
                     },
                     apiKeyStore = keyStore
                 )
@@ -143,7 +146,7 @@ private fun ImportPage(importDocument: suspend (Uri, String) -> CsvImportResult)
             scope.launch {
                 busy = true
                 status = "Membaca dan menyimpan data..."
-                val displayName = runCatching {\n                    // Resolve the original extension so the correct offline parser is selected.\n                    var name = "dokumen"\n                    uri.let { selected ->\n                        // The URI is content-provider owned; query its display name safely.\n                        selected\n                    }\n                    name\n                }.getOrDefault("dokumen")\n                val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { displayName }) }
+                val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { "Data baru" }) }
                 status = result.fold(
                     { "Berhasil: ${it.importedRows} baris, ${it.columns} kolom masuk ke dataset '${it.datasetName}'." },
                     { "Import gagal: ${it.message ?: "format file tidak valid"}" }
