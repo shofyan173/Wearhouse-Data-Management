@@ -18,12 +18,15 @@ interface SearchDao {
 
     @Query("""
         SELECT * FROM records
-        WHERE :term = ''
-           OR code LIKE '%' || :term || '%'
-           OR name LIKE '%' || :term || '%'
-           OR imei LIKE '%' || :term || '%'
-           OR entryDate LIKE '%' || :term || '%'
-           OR extraJson LIKE '%' || :term || '%'
+        WHERE (:datasetId IS NULL OR datasetId = :datasetId)
+          AND (
+               :term = ''
+               OR code LIKE '%' || :term || '%'
+               OR name LIKE '%' || :term || '%'
+               OR imei LIKE '%' || :term || '%'
+               OR entryDate LIKE '%' || :term || '%'
+               OR extraJson LIKE '%' || :term || '%'
+          )
         ORDER BY
             CASE
                 WHEN :term != '' AND lower(code) = lower(:term) THEN 0
@@ -35,10 +38,10 @@ interface SearchDao {
             id DESC
         LIMIT 100
     """)
-    suspend fun search(term: String): List<RecordEntity>
+    suspend fun search(term: String, datasetId: Long? = null): List<RecordEntity>
 
-    @Query("SELECT COUNT(*) FROM records")
-    suspend fun recordCount(): Long
+    @Query("SELECT COUNT(*) FROM records WHERE (:datasetId IS NULL OR datasetId = :datasetId)")
+    suspend fun recordCount(datasetId: Long? = null): Long
 
     @Query("SELECT * FROM datasets ORDER BY createdAt DESC")
     suspend fun getDatasets(): List<DatasetEntity>
