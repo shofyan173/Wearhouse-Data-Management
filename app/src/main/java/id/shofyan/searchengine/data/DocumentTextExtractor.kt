@@ -111,7 +111,7 @@ class DocumentTextExtractor(private val context: Context) {
                     }
                 }
                 if (id == relId && target != null) {
-                    val normalized = target.replace('\\\\', '/').removePrefix("/")
+                    val normalized = target.replace(92.toChar(), '/').removePrefix("/")
                     return if (normalized.startsWith("xl/")) normalized else "xl/$normalized"
                 }
             }
