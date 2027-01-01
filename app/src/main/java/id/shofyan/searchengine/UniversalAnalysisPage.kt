@@ -2,10 +2,10 @@ package id.shofyan.searchengine
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -157,7 +157,7 @@ internal fun UniversalAnalysisPage(
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(Icons.Default.Calculate, contentDescription = null)
-            Spacer(Modifier.padding(start = 4.dp))
+            Spacer(Modifier.width(8.dp))
             Text(if (busy) "Menghitung..." else "Hitung data")
         }
 
