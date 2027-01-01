@@ -124,7 +124,7 @@ internal fun UniversalAnalysisPage(
             onValueChange = { searchTerm = it; result = null },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Filter pencarian (opsional)") },
-            supportingText = { Text("Kosong = seluruh baris. Isi kata untuk menghitung baris yang cocok.") },
+            supportingText = { Text("Kosong = seluruh baris. Contoh: qty > 10, harga >= 50000, nama contains samsung, qty between 10 and 20.") },
             singleLine = true
         )
 
