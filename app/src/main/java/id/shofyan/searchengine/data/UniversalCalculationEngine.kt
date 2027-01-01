@@ -164,7 +164,7 @@ class UniversalCalculationEngine(
         if (comparison != null) {
             val column = comparison.groupValues[1].trim()
             val operator = comparison.groupValues[2].lowercase(Locale.ROOT)
-            val expected = comparison.groupValues[3].trim().trim('"', '\\'')
+            val expected = comparison.groupValues[3].trim().removeSurrounding("\"").removeSurrounding("'")
             if (column.isEmpty() || expected.isEmpty()) return false
             val actual = readColumn(record, column)
             val actualNumber = parseComparableNumber(actual)
