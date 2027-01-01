@@ -51,7 +51,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 code = value("kodebarang", "kode"),
                 name = value("namabarang", "nama"),
                 imei = value("imei"),
-                entryDate = value("tanggalmasuk", "tanggal"),
+                entryDate = normalizeDate(value("tanggalmasuk", "tanggal")),
                 extraJson = extras.toString()
             )
         }
@@ -99,7 +99,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
             }
             RecordEntity(datasetId = 0L, code = value("kodebarang", "kode"),
                 name = value("namabarang", "nama"), imei = value("imei"),
-                entryDate = value("tanggalmasuk", "tanggal"), extraJson = extras.toString())
+                entryDate = normalizeDate(value("tanggalmasuk", "tanggal")), extraJson = extras.toString())
         }
         onProgress(10)
         val (newRecords, skipped) = removeExistingDuplicates(records)
@@ -134,7 +134,7 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 code = value("kodebarang", "kode"),
                 name = value("namabarang", "nama"),
                 imei = value("imei"),
-                entryDate = value("tanggalmasuk", "tanggal"),
+                entryDate = normalizeDate(value("tanggalmasuk", "tanggal")),
                 extraJson = extras.toString()
             )
         }
@@ -201,6 +201,31 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
                 onProgress(10 + (((index + 1) * 90f) / chunks.size).toInt())
             }
         }
+    }
+
+    /**
+     * Store slash-separated US dates as Indonesian DD/MM/YYYY.
+     * Values that do not match an unambiguous supported pattern are preserved.
+     */
+    private fun normalizeDate(value: String): String {
+        val raw = value.trim()
+        val us = Regex("^(\\d{1,2})/(\\d{1,2})/(\\d{4})$").matchEntire(raw)
+        if (us != null) {
+            val month = us.groupValues[1].toIntOrNull() ?: return raw
+            val day = us.groupValues[2].toIntOrNull() ?: return raw
+            val year = us.groupValues[3]
+            if (month !in 1..12 || day !in 1..31) return raw
+            return "%02d/%02d/%s".format(Locale.ROOT, day, month, year)
+        }
+        val iso = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})$").matchEntire(raw)
+        if (iso != null) {
+            val year = iso.groupValues[1]
+            val month = iso.groupValues[2].toIntOrNull() ?: return raw
+            val day = iso.groupValues[3].toIntOrNull() ?: return raw
+            if (month !in 1..12 || day !in 1..31) return raw
+            return "%02d/%02d/%s".format(Locale.ROOT, day, month, year)
+        }
+        return raw
     }
 
     private fun normalize(value: String): String =
