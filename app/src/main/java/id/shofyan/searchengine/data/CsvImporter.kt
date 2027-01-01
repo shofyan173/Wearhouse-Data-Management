@@ -60,6 +60,36 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         return CsvImportResult(datasetName, newRecords.size, headers.size, skipped)
     }
 
+    /** Parse an extracted document without writing to the database. Used by the confirmation preview. */
+    fun previewExtractedText(text: String): Pair<List<String>, List<List<String>>> {
+        val lines = text.lineSequence().map { it.trimEnd() }
+            .filter { it.isNotBlank() && !it.trimStart().startsWith("# ") }.toList()
+        require(lines.size >= 2) { "Dokumen harus memiliki header dan minimal satu baris data." }
+        val delimiter = listOf('\t', ';', ',').maxByOrNull { d -> lines.first().count { it == d } } ?: '\t'
+        fun split(line: String): List<String> = if (delimiter == '\t') line.split('\t') else {
+            val out = mutableListOf<String>(); val cell = StringBuilder(); var quoted = false; var i = 0
+            while (i < line.length) {
+                val ch = line[i]
+                when {
+                    ch == '"' && quoted && i + 1 < line.length && line[i + 1] == '"' -> { cell.append('"'); i++ }
+                    ch == '"' -> quoted = !quoted
+                    ch == delimiter && !quoted -> { out.add(cell.toString().trim()); cell.setLength(0) }
+                    else -> cell.append(ch)
+                }
+                i++
+            }
+            out.add(cell.toString().trim()); out
+        }
+        val parsed = lines.map(::split)
+        val headers = parsed.first().mapIndexed { i, value -> value.trim().ifBlank { "Kolom ${i + 1}" } }
+        require(headers.size >= 2 && headers.any { it.isNotBlank() }) {
+            "Tabel tidak terdeteksi. Gunakan file spreadsheet atau pemetaan Gemini untuk dokumen teks."
+        }
+        val rows = parsed.drop(1).filter { row -> row.any(String::isNotBlank) }
+        require(rows.isNotEmpty()) { "Tidak ada baris data setelah header." }
+        return headers to rows
+    }
+
     suspend fun importExtractedText(text: String, datasetName: String, onProgress: (Int) -> Unit = {}): CsvImportResult {
         val lines = text.lineSequence().map { it.trimEnd() }
             .filter { it.isNotBlank() && !it.trimStart().startsWith("# ") }.toList()
