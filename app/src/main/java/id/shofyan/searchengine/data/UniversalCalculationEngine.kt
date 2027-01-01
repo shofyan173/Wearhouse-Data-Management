@@ -20,7 +20,8 @@ data class GroupCalculation(
     val groupValue: String,
     val result: ScopeCalculation
 )
-\ndata class UniversalCalculationResult(
+
+data class UniversalCalculationResult(
     val columnName: String,
     val detectedType: DetectedColumnType,
     val automaticOperation: CalculationOperation,
