@@ -104,6 +104,40 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
     }
 
 
+    /** Saves a Gemini-mapped table without losing any source columns. */
+    suspend fun importStructured(
+        datasetName: String,
+        headers: List<String>,
+        rows: List<List<String>>
+    ): CsvImportResult {
+        require(headers.isNotEmpty() && headers.any { it.isNotBlank() }) { "Kolom hasil pemetaan kosong." }
+        require(rows.isNotEmpty()) { "Tidak ada baris data untuk disimpan." }
+        val cleanHeaders = headers.mapIndexed { index, value -> value.trim().ifBlank { "Kolom ${index + 1}" } }
+        val normalized = cleanHeaders.map(::normalize)
+        val fixedKeys = setOf("kodebarang", "kode", "namabarang", "nama", "imei", "tanggalmasuk", "tanggal")
+        val records = rows.filter { row -> row.any { it.isNotBlank() } }.map { row ->
+            fun value(vararg keys: String): String {
+                val index = normalized.indexOfFirst { it in keys }
+                return if (index >= 0) row.getOrElse(index) { "" }.trim() else ""
+            }
+            val extras = JSONObject()
+            cleanHeaders.forEachIndexed { index, header ->
+                if (normalized[index] !in fixedKeys) extras.put(header, row.getOrElse(index) { "" }.trim())
+            }
+            RecordEntity(
+                datasetId = 0L,
+                code = value("kodebarang", "kode"),
+                name = value("namabarang", "nama"),
+                imei = value("imei"),
+                entryDate = value("tanggalmasuk", "tanggal"),
+                extraJson = extras.toString()
+            )
+        }
+        require(records.isNotEmpty()) { "Tidak ada baris data valid." }
+        saveDataset(datasetName, cleanHeaders, records)
+        return CsvImportResult(datasetName, records.size, cleanHeaders.size)
+    }
+
     private suspend fun saveDataset(
         datasetName: String,
         headers: List<String>,
