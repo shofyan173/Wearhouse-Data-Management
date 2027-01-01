@@ -71,7 +71,8 @@ class MainActivity : ComponentActivity() {
                             onProgress(5)
                             val text = extractor.extract(uri, fileName)
                             onProgress(10)
-                            importer.importExtractedText(text, datasetName, onProgress)
+                            onProgress(100)
+                            importer.previewExtractedText(text)
                         }
                     },
                     mapWithGemini = { uri ->
@@ -116,7 +117,7 @@ private fun SearchEngineApp(
     dynamicColumns: suspend (Long?) -> List<DynamicColumnEntity>,
     calculate: suspend (String, Long?, String, CalculationOperation?) -> UniversalCalculationResult,
     calculateGrouped: suspend (String, String, Long?, String, CalculationOperation) -> List<id.shofyan.searchengine.data.GroupCalculation>,
-    importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
+    importDocument: suspend (Uri, String, (Int) -> Unit) -> Pair<List<String>, List<List<String>>>,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
     apiKeyStore: ApiKeyStore,
@@ -331,16 +332,16 @@ private fun ImportPage(
             if (uri != null) scope.launch {
                 busy = true
                 progress = 0
-                status = "Membaca dan menyimpan data secara lokal..."
+                status = "Membaca dokumen dan menyiapkan preview offline..."
                 val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { "Data baru" }) { progress = it.coerceIn(0, 100) } }
-                status = result.fold(
-                    { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
-                    { "Import gagal: ${it.message ?: "format file tidak valid"}" }
-                )
-                if (result.isSuccess) { selectedUri = null; refreshSavedDatasets() }
+                result.onSuccess { (columns, rows) ->
+                    mappedColumns = columns
+                    mappedRows = rows
+                    status = "Preview offline siap: ${rows.size} baris dan ${columns.size} kolom. Belum ada data yang disimpan."
+                }.onFailure { status = "Gagal membaca dokumen: ${it.message ?: "format file tidak valid"}" }
                 busy = false
             }
-        }, enabled = !busy && selectedUri != null) { Text("Import langsung (offline)") }
+        }, enabled = !busy && selectedUri != null) { Text("Preview import offline") }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = {
             val uri = selectedUri
@@ -351,15 +352,16 @@ private fun ImportPage(
                 result.onSuccess { (columns, rows) ->
                     mappedColumns = columns
                     mappedRows = rows
-                    status = "Preview siap: ${rows.size} baris dan ${columns.size} kolom. Periksa sebelum menyimpan."
+                    status = "Preview Gemini siap: ${rows.size} baris dan ${columns.size} kolom. Belum ada data yang disimpan."
                 }.onFailure { status = "Pemetaan Gemini gagal: ${it.message ?: "kesalahan tidak diketahui"}" }
                 busy = false
             } else status = "Pilih dokumen terlebih dahulu."
         }, enabled = !busy && selectedUri != null) { Text("Petakan dengan Gemini") }
         if (mappedColumns.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            Text("Preview hasil pemetaan", style = MaterialTheme.typography.titleMedium)
+            Text("Preview data sebelum disimpan", style = MaterialTheme.typography.titleMedium)
             Text("Kolom: ${mappedColumns.joinToString(" • ")}")
+            Text("Menampilkan maksimal 5 baris. Total data yang akan diproses: ${mappedRows.size}.")
             mappedRows.take(5).forEachIndexed { index, row ->
                 Text("${index + 1}. " + mappedColumns.indices.joinToString(" | ") { col ->
                     "${mappedColumns[col]}: ${row.getOrElse(col) { "" }}"
