@@ -269,7 +269,7 @@ private fun SearchPage(
 
 @Composable
 private fun ImportPage(
-    importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
+    importDocument: suspend (Uri, String, (Int) -> Unit) -> Pair<List<String>, List<List<String>>>,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
     loadDatasets: suspend () -> List<DatasetEntity>,
