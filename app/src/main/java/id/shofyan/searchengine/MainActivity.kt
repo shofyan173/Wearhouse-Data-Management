@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.json.JSONArray
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -194,16 +193,7 @@ private fun ImportPage(
             selectedUri = uri
             mappedColumns = emptyList()
             mappedRows = emptyList()
-            scope.launch {
-                busy = true
-                status = "Membaca dan menyimpan data..."
-                val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { "Data baru" }) }
-                status = result.fold(
-                    { "Berhasil: ${it.importedRows} baris, ${it.columns} kolom masuk ke dataset '${it.datasetName}'." },
-                    { "Import gagal: ${it.message ?: "format file tidak valid"}" }
-                )
-                busy = false
-            }
+            status = "Dokumen dipilih. Pilih import langsung atau petakan dengan Gemini."
         }
     }
     Column(Modifier.fillMaxSize().padding(20.dp)) {
@@ -228,6 +218,21 @@ private fun ImportPage(
             Spacer(Modifier.width(8.dp))
             Text("Pilih dokumen")
         }
+        Spacer(Modifier.height(12.dp))
+        Button(onClick = {
+            val uri = selectedUri
+            if (uri != null) scope.launch {
+                busy = true
+                status = "Membaca dan menyimpan data secara lokal..."
+                val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { "Data baru" }) }
+                status = result.fold(
+                    { "Berhasil: ${it.importedRows} baris, ${it.columns} kolom masuk ke dataset '${it.datasetName}'." },
+                    { "Import gagal: ${it.message ?: "format file tidak valid"}" }
+                )
+                if (result.isSuccess) selectedUri = null
+                busy = false
+            }
+        }, enabled = !busy && selectedUri != null) { Text("Import langsung (offline)") }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = {
             val uri = selectedUri
