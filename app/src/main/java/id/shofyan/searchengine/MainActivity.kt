@@ -23,6 +23,7 @@ import id.shofyan.searchengine.data.CsvImporter
 import id.shofyan.searchengine.data.CsvImportResult
 import id.shofyan.searchengine.data.DocumentTextExtractor
 import id.shofyan.searchengine.data.RecordEntity
+import id.shofyan.searchengine.data.DatasetEntity
 import id.shofyan.searchengine.ai.GeminiImportAssistant
 import id.shofyan.searchengine.security.ApiKeyStore
 import kotlinx.coroutines.delay
@@ -42,8 +43,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 SearchEngineApp(
-                    search = { database.searchDao().search(it) },
-                    recordCount = { database.searchDao().recordCount() },
+                    search = { term, datasetId -> database.searchDao().search(term, datasetId) },
+                    recordCount = { datasetId -> database.searchDao().recordCount(datasetId) },
+                    datasets = { database.searchDao().getDatasets() },
                     importDocument = { uri, datasetName, onProgress ->
                         val fileName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
@@ -91,8 +93,9 @@ private enum class AppPage { SEARCH, IMPORT, SETTINGS }
 
 @Composable
 private fun SearchEngineApp(
-    search: suspend (String) -> List<RecordEntity>,
-    recordCount: suspend () -> Long,
+    search: suspend (String, Long?) -> List<RecordEntity>,
+    recordCount: suspend (Long?) -> Long,
+    datasets: suspend () -> List<DatasetEntity>,
     importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
@@ -113,7 +116,7 @@ private fun SearchEngineApp(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
-                AppPage.SEARCH -> SearchPage(search, recordCount)
+                AppPage.SEARCH -> SearchPage(search, recordCount, datasets)
                 AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
@@ -123,24 +126,51 @@ private fun SearchEngineApp(
 
 @Composable
 private fun SearchPage(
-    search: suspend (String) -> List<RecordEntity>,
-    recordCount: suspend () -> Long
+    search: suspend (String, Long?) -> List<RecordEntity>,
+    recordCount: suspend (Long?) -> Long,
+    loadDatasets: suspend () -> List<DatasetEntity>
 ) {
     var term by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<RecordEntity>>(emptyList()) }
     var total by remember { mutableLongStateOf(0L) }
     var loading by remember { mutableStateOf(false) }
-    LaunchedEffect(term) {
+    var datasets by remember { mutableStateOf<List<DatasetEntity>>(emptyList()) }
+    var selectedDatasetId by remember { mutableStateOf<Long?>(null) }
+    var datasetMenuExpanded by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        datasets = runCatching { loadDatasets() }.getOrDefault(emptyList())
+    }
+    LaunchedEffect(term, selectedDatasetId) {
         loading = true
         delay(180)
-        results = runCatching { search(term.trim()) }.getOrDefault(emptyList())
-        total = runCatching { recordCount() }.getOrDefault(0L)
+        results = runCatching { search(term.trim(), selectedDatasetId) }.getOrDefault(emptyList())
+        total = runCatching { recordCount(selectedDatasetId) }.getOrDefault(0L)
         loading = false
     }
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Text("Search Engine", style = MaterialTheme.typography.headlineMedium)
         Text("Pencarian lokal • tetap bekerja tanpa internet", color = MaterialTheme.colorScheme.secondary)
         Spacer(Modifier.height(18.dp))
+        Box {
+            TextButton(onClick = { datasetMenuExpanded = true }) {
+                Text("Dataset: " + (datasets.firstOrNull { it.id == selectedDatasetId }?.name ?: "Semua dataset"))
+            }
+            DropdownMenu(
+                expanded = datasetMenuExpanded,
+                onDismissRequest = { datasetMenuExpanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Semua dataset") },
+                    onClick = { selectedDatasetId = null; datasetMenuExpanded = false }
+                )
+                datasets.forEach { dataset ->
+                    DropdownMenuItem(
+                        text = { Text(dataset.name) },
+                        onClick = { selectedDatasetId = dataset.id; datasetMenuExpanded = false }
+                    )
+                }
+            }
+        }
         OutlinedTextField(
             value = term, onValueChange = { term = it },
             modifier = Modifier.fillMaxWidth(),
