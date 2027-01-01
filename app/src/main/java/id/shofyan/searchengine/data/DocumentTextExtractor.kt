@@ -25,20 +25,22 @@ class DocumentTextExtractor(private val context: Context) {
                 "xlsx", "xls" -> WorkbookFactory.create(it).use { workbook ->
                     val formatter = DataFormatter(Locale.ROOT)
                     val evaluator = workbook.creationHelper.createFormulaEvaluator()
+                    // Import one worksheet per selected document: never concatenate sheets
+                    // into one malformed table with repeated headers.
+                    val sheet = (0 until workbook.numberOfSheets)
+                        .asSequence()
+                        .map { workbook.getSheetAt(it) }
+                        .firstOrNull { candidate -> candidate.any { row -> row.any { cell -> cell.toString().isNotBlank() } } }
+                        ?: error("Workbook tidak memiliki data.")
                     buildString {
-                        for (sheet in workbook) {
-                            appendLine("# ${sheet.sheetName}")
-                            for (row in sheet) {
-                                // Preserve empty cells so sparse rows do not shift values
-                                // into the wrong columns during tabular import.
-                                val lastCell = row.lastCellNum.toInt().coerceAtLeast(0)
-                                val cells = (0 until lastCell).map { index ->
-                                    val cell = row.getCell(index)
-                                    (if (cell == null) "" else formatter.formatCellValue(cell, evaluator))
-                                        .replace("\t", " ").replace("\n", " ").trim()
-                                }
-                                appendLine(cells.joinToString("\t"))
+                        for (row in sheet) {
+                            val lastCell = row.lastCellNum.toInt().coerceAtLeast(0)
+                            val cells = (0 until lastCell).map { index ->
+                                val cell = row.getCell(index)
+                                (if (cell == null) "" else formatter.formatCellValue(cell, evaluator))
+                                    .replace("\t", " ").replace("\r", " ").replace("\n", " ").trim()
                             }
+                            appendLine(cells.joinToString("\t"))
                         }
                     }
                 }
