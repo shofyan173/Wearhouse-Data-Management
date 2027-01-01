@@ -291,12 +291,13 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         }
         val isPrice = key.contains("harga") || key.contains("price") || key.contains("modal") ||
             key.contains("jual") || key.contains("biaya") || key.contains("nominal") ||
-            key.contains("total") || key.contains("amount")
+            key.contains("total") || key.contains("amount") || key.contains("hpp")
         if (!isPrice) return raw
         val number = parseLocalizedNumber(raw) ?: return raw
         val formatter = java.text.NumberFormat.getNumberInstance(Locale("id", "ID"))
-        formatter.maximumFractionDigits = 2
+        formatter.maximumFractionDigits = 0
         formatter.minimumFractionDigits = 0
+        formatter.roundingMode = java.math.RoundingMode.HALF_UP
         formatter.isGroupingUsed = true
         return formatter.format(number)
     }
