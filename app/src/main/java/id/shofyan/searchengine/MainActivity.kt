@@ -260,7 +260,7 @@ private fun ImportPage(
                 status = "Membaca dan menyimpan data secara lokal..."
                 val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { "Data baru" }) { progress = it.coerceIn(0, 100) } }
                 status = result.fold(
-                    { "Berhasil: ${it.importedRows} baris, ${it.columns} kolom masuk ke dataset '${it.datasetName}'." },
+                    { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
                     { "Import gagal: ${it.message ?: "format file tidak valid"}" }
                 )
                 if (result.isSuccess) selectedUri = null
@@ -299,7 +299,7 @@ private fun ImportPage(
                     status = "Menyimpan hasil pemetaan..."
                     val result = runCatching { saveMapped(datasetName.trim().ifBlank { "Data baru" }, mappedColumns, mappedRows) { progress = it.coerceIn(0, 100) } }
                     status = result.fold(
-                        { "Berhasil menyimpan ${it.importedRows} baris dan ${it.columns} kolom ke dataset '${it.datasetName}'." },
+                        { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
                         { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
                     )
                     if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null }
