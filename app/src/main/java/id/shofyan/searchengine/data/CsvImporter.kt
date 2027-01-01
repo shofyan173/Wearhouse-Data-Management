@@ -60,34 +60,75 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
         return CsvImportResult(datasetName, newRecords.size, headers.size, skipped)
     }
 
-    /** Parse an extracted document without writing to the database. Used by the confirmation preview. */
+    /** Parse any delimited table without requiring inventory-specific headers. */
     fun previewExtractedText(text: String): Pair<List<String>, List<List<String>>> {
-        val lines = text.lineSequence().map { it.trimEnd() }
-            .filter { it.isNotBlank() && !it.trimStart().startsWith("# ") }.toList()
-        require(lines.size >= 2) { "Dokumen harus memiliki header dan minimal satu baris data." }
-        val delimiter = listOf('\t', ';', ',').maxByOrNull { d -> lines.first().count { it == d } } ?: '\t'
-        fun split(line: String): List<String> = if (delimiter == '\t') line.split('\t') else {
-            val out = mutableListOf<String>(); val cell = StringBuilder(); var quoted = false; var i = 0
-            while (i < line.length) {
-                val ch = line[i]
-                when {
-                    ch == '"' && quoted && i + 1 < line.length && line[i + 1] == '"' -> { cell.append('"'); i++ }
-                    ch == '"' -> quoted = !quoted
-                    ch == delimiter && !quoted -> { out.add(cell.toString().trim()); cell.setLength(0) }
-                    else -> cell.append(ch)
-                }
-                i++
-            }
-            out.add(cell.toString().trim()); out
+        val source = text.removePrefix("\uFEFF").trim()
+        require(source.isNotBlank()) { "Dokumen tidak memiliki isi." }
+        val candidates = listOf('\t', ';', ',', '|')
+        val lines = source.lineSequence().toList()
+        val sample = lines.filter { it.isNotBlank() }.take(12)
+        val delimiter = candidates.maxByOrNull { d ->
+            sample.sumOf { line -> countOutsideQuotes(line, d) }
+        } ?: '\t'
+        val parsed = parseDelimited(source, delimiter)
+            .filter { row -> row.any { it.isNotBlank() } }
+        require(parsed.size >= 2) { "File harus memiliki header dan minimal satu baris data." }
+        val width = parsed.maxOf { it.size }
+        require(width >= 1) { "Kolom tidak ditemukan." }
+        val headers = (0 until width).map { index ->
+            parsed.first().getOrElse(index) { "" }.trim().ifBlank { "Kolom ${index + 1}" }
         }
-        val parsed = lines.map(::split)
-        val headers = parsed.first().mapIndexed { i, value -> value.trim().ifBlank { "Kolom ${i + 1}" } }
-        require(headers.size >= 2 && headers.any { it.isNotBlank() }) {
-            "Tabel tidak terdeteksi. Gunakan file spreadsheet atau pemetaan Gemini untuk dokumen teks."
-        }
-        val rows = parsed.drop(1).filter { row -> row.any(String::isNotBlank) }
+        val rows = parsed.drop(1).map { row ->
+            (0 until width).map { index -> row.getOrElse(index) { "" } }
+        }.filter { row -> row.any { it.isNotBlank() } }
         require(rows.isNotEmpty()) { "Tidak ada baris data setelah header." }
         return headers to rows
+    }
+
+    private fun countOutsideQuotes(line: String, delimiter: Char): Int {
+        var quoted = false
+        var count = 0
+        var i = 0
+        while (i < line.length) {
+            when {
+                line[i] == '"' && quoted && i + 1 < line.length && line[i + 1] == '"' -> i++
+                line[i] == '"' -> quoted = !quoted
+                line[i] == delimiter && !quoted -> count++
+            }
+            i++
+        }
+        return count
+    }
+
+    private fun parseDelimited(source: String, delimiter: Char): List<List<String>> {
+        val rows = mutableListOf<List<String>>()
+        val row = mutableListOf<String>()
+        val cell = StringBuilder()
+        var quoted = false
+        var i = 0
+        while (i < source.length) {
+            val ch = source[i]
+            when {
+                ch == '"' && quoted && i + 1 < source.length && source[i + 1] == '"' -> {
+                    cell.append('"'); i++
+                }
+                ch == '"' -> quoted = !quoted
+                ch == delimiter && !quoted -> {
+                    row.add(cell.toString()); cell.setLength(0)
+                }
+                (ch == '\n' || ch == '\r') && !quoted -> {
+                    if (ch == '\r' && i + 1 < source.length && source[i + 1] == '\n') i++
+                    row.add(cell.toString()); cell.setLength(0)
+                    rows.add(row.toList()); row.clear()
+                }
+                else -> cell.append(ch)
+            }
+            i++
+        }
+        if (cell.isNotEmpty() || row.isNotEmpty()) {
+            row.add(cell.toString()); rows.add(row.toList())
+        }
+        return rows
     }
 
     suspend fun importExtractedText(text: String, datasetName: String, onProgress: (Int) -> Unit = {}): CsvImportResult {
