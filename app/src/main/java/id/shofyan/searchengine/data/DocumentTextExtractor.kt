@@ -35,9 +35,9 @@ class DocumentTextExtractor(private val context: Context) {
                                 val cells = (0 until lastCell).map { index ->
                                     val cell = row.getCell(index)
                                     (if (cell == null) "" else formatter.formatCellValue(cell, evaluator))
-                                        .replace("\\t", " ").replace("\\n", " ").trim()
+                                        .replace("\t", " ").replace("\n", " ").trim()
                                 }
-                                appendLine(cells.joinToString("\\t"))
+                                appendLine(cells.joinToString("\t"))
                             }
                         }
                     }
