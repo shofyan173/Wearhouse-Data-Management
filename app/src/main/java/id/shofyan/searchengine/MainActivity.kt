@@ -8,6 +8,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -304,7 +307,8 @@ private fun ImportPage(
             status = "Dokumen dipilih. Pilih import langsung atau petakan dengan Gemini."
         }
     }
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(20.dp).padding(bottom = if (mappedColumns.isNotEmpty()) 76.dp else 0.dp).verticalScroll(rememberScrollState())) {
         Text("Import Data", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
@@ -360,28 +364,25 @@ private fun ImportPage(
         if (mappedColumns.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             Text("Preview data sebelum disimpan", style = MaterialTheme.typography.titleMedium)
-            Text("Kolom: ${mappedColumns.joinToString(" • ")}")
-            Text("Menampilkan maksimal 5 baris. Total data yang akan diproses: ${mappedRows.size}.")
-            mappedRows.take(5).forEachIndexed { index, row ->
-                Text("${index + 1}. " + mappedColumns.indices.joinToString(" | ") { col ->
-                    "${mappedColumns[col]}: ${row.getOrElse(col) { "" }}"
-                }, style = MaterialTheme.typography.bodySmall)
-            }
-            if (mappedRows.size > 5) Text("...dan ${mappedRows.size - 5} baris lainnya")
-            Button(onClick = {
-                scope.launch {
-                    busy = true
-                    progress = 0
-                    status = "Menyimpan hasil pemetaan..."
-                    val result = runCatching { saveMapped(datasetName.trim().ifBlank { "Data baru" }, mappedColumns, mappedRows) { progress = it.coerceIn(0, 100) } }
-                    status = result.fold(
-                        { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
-                        { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
-                    )
-                    if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; refreshSavedDatasets() }
-                    busy = false
+            Text("Menampilkan maksimal 5 baris dari ${mappedRows.size} baris • ${mappedColumns.size} kolom.")
+            Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                    mappedColumns.forEach { header ->
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(header, modifier = Modifier.widthIn(min = 120.dp).padding(8.dp), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
-            }, enabled = !busy) { Text("Konfirmasi & Simpan") }
+                mappedRows.take(5).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        mappedColumns.indices.forEach { col ->
+                            Text(row.getOrElse(col) { "" }, modifier = Modifier.widthIn(min = 120.dp).padding(8.dp), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            if (mappedRows.size > 5) Text("Dan ${mappedRows.size - 5} baris lainnya akan ikut diproses.")
         }
         if (busy) {
             Spacer(Modifier.height(12.dp))
@@ -436,6 +437,29 @@ private fun ImportPage(
         }
         Spacer(Modifier.height(12.dp))
         Text("Parser lokal tersedia untuk XLS/XLSX, PDF berbasis teks, DOC, DOCX, CSV, dan TXT. PDF hasil scan memerlukan OCR. Periksa hasil setelah impor.")
+    }
+    if (mappedColumns.isNotEmpty()) {
+        Surface(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth(), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surface) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        progress = 0
+                        status = "Menyimpan hasil pemetaan..."
+                        val result = runCatching { saveMapped(datasetName.trim().ifBlank { "Data baru" }, mappedColumns, mappedRows) { progress = it.coerceIn(0, 100) } }
+                        status = result.fold(
+                            { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
+                            { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
+                        )
+                        if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; refreshSavedDatasets() }
+                        busy = false
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)
+            ) { Text(if (busy) "Memproses..." else "Konfirmasi & Simpan") }
+        }
+    }
     }
 }
 
