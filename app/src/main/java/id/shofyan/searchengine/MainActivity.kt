@@ -355,10 +355,10 @@ private fun ImportPage(
         Spacer(Modifier.height(12.dp))
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                Text("Database hybrid", style = MaterialTheme.typography.titleMedium)
-                Text("Kolom tetap: Kode Barang, Nama Barang, IMEI, Tanggal Masuk.")
+                Text("Import data universal", style = MaterialTheme.typography.titleMedium)
+                Text("Tidak ada kolom wajib. Semua header dan nilai mengikuti struktur file yang dipilih.")
                 Spacer(Modifier.height(6.dp))
-                Text("Kolom lain tetap disimpan sebagai data dinamis sesuai header CSV.")
+                Text("Kolom tambahan, nama kolom bebas, dan jumlah kolom berbeda akan disimpan sebagai data dinamis.")
             }
         }
         Spacer(Modifier.height(16.dp))
