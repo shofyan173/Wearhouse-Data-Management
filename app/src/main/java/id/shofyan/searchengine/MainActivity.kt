@@ -277,21 +277,28 @@ private fun SearchPage(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            rowColumns.forEach { column ->
-                                Column(Modifier.widthIn(min = 120.dp, max = 220.dp)) {
-                                    Text(column.columnName, style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary, maxLines = 2)
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(cellValue(item, column), style = MaterialTheme.typography.bodyMedium)
+                        if (rowColumns.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowColumns.forEach { column ->
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            column.columnName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            cellValue(item, column).ifBlank { "—" },
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    if (column != rowColumns.last()) HorizontalDivider()
                                 }
                             }
-                            if (rowColumns.isEmpty()) {
-                                Text(item.name.ifBlank { item.code.ifBlank { item.imei.ifBlank { "Data" } } })
-                            }
+                        } else {
+                            Text(item.name.ifBlank { item.code.ifBlank { item.imei.ifBlank { "Data" } } })
                         }
                     }
                 }
