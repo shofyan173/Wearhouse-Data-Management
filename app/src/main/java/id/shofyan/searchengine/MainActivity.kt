@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -127,11 +128,17 @@ private fun SearchPage(
             items(results, key = { it.id }) { item ->
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
-                        Text(item.name.ifBlank { "Data barang" }, style = MaterialTheme.typography.titleMedium)
-                        Text("IMEI: " + item.imei.ifBlank { "-" })
-                        Text("Kode: " + item.code.ifBlank { "-" })
-                        Text("Tanggal masuk: " + item.entryDate.ifBlank { "-" })
-                        if (item.extraJson != "{}") Text("Data tambahan: " + item.extraJson)
+                        Text(item.name.ifBlank { item.code.ifBlank { "Data barang" } }, style = MaterialTheme.typography.titleMedium)
+                        if (item.imei.isNotBlank()) Text("IMEI: " + item.imei)
+                        if (item.code.isNotBlank()) Text("Kode Barang: " + item.code)
+                        if (item.entryDate.isNotBlank()) Text("Tanggal Masuk: " + item.entryDate)
+                        val dynamicValues = runCatching {
+                            val json = JSONObject(item.extraJson)
+                            json.keys().asSequence().map { key -> key to json.optString(key) }.toList()
+                        }.getOrDefault(emptyList())
+                        dynamicValues.forEach { (column, value) ->
+                            Text("$column: $value")
+                        }
                     }
                 }
             }
