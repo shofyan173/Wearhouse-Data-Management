@@ -55,8 +55,8 @@ interface SearchDao {
     @Query("SELECT COUNT(*) FROM records WHERE datasetId = :datasetId")
     suspend fun countDatasetRecords(datasetId: Long): Long
 
-    @Query("SELECT * FROM records WHERE (:datasetId IS NULL OR datasetId = :datasetId) ORDER BY id ASC LIMIT :limit OFFSET :offset")
-    suspend fun getRecordsPage(datasetId: Long?, limit: Int, offset: Int): List<RecordEntity>
+    @Query("SELECT * FROM records WHERE id > :afterId AND (:datasetId IS NULL OR datasetId = :datasetId) ORDER BY id ASC LIMIT :limit")
+    suspend fun getRecordsAfterId(datasetId: Long?, afterId: Long, limit: Int): List<RecordEntity>
 
     @Query("DELETE FROM records WHERE datasetId = :datasetId")
     suspend fun deleteDatasetRecords(datasetId: Long)
