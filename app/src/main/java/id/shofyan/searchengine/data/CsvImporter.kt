@@ -172,15 +172,23 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
     }
 
     private fun fingerprint(record: RecordEntity): String {
-        val extras = runCatching { JSONObject(record.extraJson) }.getOrDefault(JSONObject())
-        val keys = extras.keys().asSequence().toList().sorted()
-        val canonicalExtras = keys.joinToString("|") { key ->
-            "${key.trim().lowercase(Locale.ROOT)}=${extras.optString(key).trim()}"
-        }
-        return listOf(
-            record.code.trim(), record.name.trim(), record.imei.trim(),
-            record.entryDate.trim(), canonicalExtras
-        ).joinToString("\u001F")
+        // JSON encoding avoids delimiter collisions when user data contains '=', '|', or
+        // control characters. Sorting keys makes equivalent JSON objects deterministic.
+        val sourceExtras = runCatching { JSONObject(record.extraJson) }.getOrDefault(JSONObject())
+        val canonicalExtras = JSONObject()
+        sourceExtras.keys().asSequence()
+            .sortedBy { it.trim().lowercase(Locale.ROOT) }
+            .forEach { key ->
+                canonicalExtras.put(key.trim().lowercase(Locale.ROOT), sourceExtras.opt(key))
+            }
+
+        return JSONObject()
+            .put("code", record.code.trim())
+            .put("name", record.name.trim())
+            .put("imei", record.imei.trim())
+            .put("entryDate", record.entryDate.trim())
+            .put("extras", canonicalExtras)
+            .toString()
     }
 
     private suspend fun saveDataset(
