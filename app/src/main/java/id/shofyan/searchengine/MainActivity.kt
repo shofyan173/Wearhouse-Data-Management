@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
                     importGoogleSheet = { link, name -> withContext(Dispatchers.IO) { sheetsImporter.preview(link) } },
                     saveGoogleSheetSource = { link, name, enabled -> sheetsScheduler.saveSource(link, name, enabled) },
                     loadGoogleSheetSource = { sheetsScheduler.loadSource() },
-                    updateGoogleSheet = { link, name -> withContext(Dispatchers.IO) { sheetsImporter.sync(link, name) } }
+                    updateGoogleSheet = { link, name -> withContext(Dispatchers.IO) { sheetsImporter.sync(link, name).also { sheetsScheduler.markUpdated() } } }
                 )
             }
         }
@@ -342,6 +342,7 @@ private fun ImportPage(
     var sheetLink by remember { mutableStateOf("") }
     var sheetAutoUpdate by remember { mutableStateOf(true) }
     var sheetSource by remember { mutableStateOf<GoogleSheetsSyncScheduler.SavedSource?>(null) }
+    var isGoogleSheetPreview by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("Pilih XLS, XLSX, CSV, PDF, DOC, DOCX, atau TXT. Format tabel memerlukan baris header.") }
@@ -403,8 +404,7 @@ private fun ImportPage(
                             runCatching { importGoogleSheet(sheetLink.trim(), datasetName.trim().ifBlank { "Google Sheets" }) }
                                 .onSuccess { (columns, rows) ->
                                     mappedColumns = columns; mappedRows = rows
-                                    saveGoogleSheetSource(sheetLink.trim(), datasetName.trim().ifBlank { "Google Sheets" }, sheetAutoUpdate)
-                                    sheetSource = loadGoogleSheetSource()
+                                    isGoogleSheetPreview = true
                                     status = "Preview siap: ${rows.size} baris, ${columns.size} kolom. Konfirmasi untuk menyimpan."
                                 }.onFailure { status = "Gagal membaca Google Sheets: ${it.message ?: "Periksa link dan izin akses."}" }
                             busy = false
@@ -439,6 +439,7 @@ private fun ImportPage(
                 result.onSuccess { (columns, rows) ->
                     mappedColumns = columns
                     mappedRows = rows
+                    isGoogleSheetPreview = false
                     status = "Preview offline siap: ${rows.size} baris dan ${columns.size} kolom. Belum ada data yang disimpan."
                 }.onFailure { status = "Gagal membaca dokumen: ${it.message ?: "format file tidak valid"}" }
                 busy = false
@@ -454,6 +455,7 @@ private fun ImportPage(
                 result.onSuccess { (columns, rows) ->
                     mappedColumns = columns
                     mappedRows = rows
+                    isGoogleSheetPreview = false
                     status = "Preview Gemini siap: ${rows.size} baris dan ${columns.size} kolom. Belum ada data yang disimpan."
                 }.onFailure { status = "Pemetaan Gemini gagal: ${it.message ?: "kesalahan tidak diketahui"}" }
                 busy = false
@@ -549,7 +551,7 @@ private fun ImportPage(
                             { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
                             { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
                         )
-                        if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; refreshSavedDatasets() }
+                        if (result.isSuccess) { if (isGoogleSheetPreview) { saveGoogleSheetSource(sheetLink.trim(), datasetName.trim().ifBlank { "Google Sheets" }, sheetAutoUpdate); sheetSource = loadGoogleSheetSource() }; mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; isGoogleSheetPreview = false; refreshSavedDatasets() }
                         busy = false
                     }
                 },
