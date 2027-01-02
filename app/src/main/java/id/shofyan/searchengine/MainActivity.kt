@@ -103,7 +103,8 @@ class MainActivity : ComponentActivity() {
                     saveMapped = { name, columns, rows, onProgress ->
                         withContext(Dispatchers.IO) { importer.importStructured(name, columns, rows, onProgress) }
                     },
-                    apiKeyStore = keyStore
+                    apiKeyStore = keyStore,
+                    formatPreviewValue = { header, value -> importer.formatPreviewValue(header, value) }
                 )
             }
         }
@@ -124,8 +125,10 @@ private fun SearchEngineApp(
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
     apiKeyStore: ApiKeyStore,
+    formatPreviewValue: (String, String) -> String,
     datasetRecordCount: suspend (Long) -> Long,
-    deleteDataset: suspend (Long) -> Unit
+    deleteDataset: suspend (Long) -> Unit,
+    formatPreviewValue: (String, String) -> String
 ) {
     var page by remember { mutableStateOf(AppPage.SEARCH) }
     Scaffold(
@@ -146,7 +149,7 @@ private fun SearchEngineApp(
             when (page) {
                 AppPage.SEARCH -> SearchPage(search, dynamicColumns, recordCount, datasets)
                 AppPage.ANALYSIS -> UniversalAnalysisPage(datasets, dynamicColumns, calculate, calculateGrouped)
-                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset)
+                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset, formatPreviewValue)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
         }
@@ -413,7 +416,7 @@ private fun ImportPage(
                 mappedRows.take(5).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
                         mappedColumns.indices.forEach { col ->
-                            Text(row.getOrElse(col) { "" }, modifier = Modifier.widthIn(min = 120.dp).padding(8.dp), style = MaterialTheme.typography.bodySmall)
+                            Text(formatPreviewValue(mappedColumns[col], row.getOrElse(col) { "" }), modifier = Modifier.widthIn(min = 120.dp).padding(8.dp), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     HorizontalDivider()
