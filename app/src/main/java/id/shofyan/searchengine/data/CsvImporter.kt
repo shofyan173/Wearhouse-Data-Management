@@ -272,6 +272,9 @@ class CsvImporter(private val context: Context, private val database: AppDatabas
     }
 
 
+    /** Shared display formatter for import preview; does not modify staged source rows. */
+    fun formatPreviewValue(header: String, source: String): String = normalizeImportedValue(header, source)
+
     /** Convert Excel date serials and format price columns for Indonesian display. */
     private fun normalizeImportedValue(header: String, source: String): String {
         val raw = source.trim()
