@@ -117,7 +117,12 @@ class MainActivity : ComponentActivity() {
                     importGoogleSheet = { link, name -> withContext(Dispatchers.IO) { sheetsImporter.preview(link) } },
                     saveGoogleSheetSource = { link, name, enabled -> sheetsScheduler.saveSource(link, name, enabled) },
                     loadGoogleSheetSource = { sheetsScheduler.loadSource() },
-                    updateGoogleSheet = { link, name -> withContext(Dispatchers.IO) { sheetsImporter.sync(link, name).also { sheetsScheduler.markUpdated() } } }
+                    updateGoogleSheet = { link, name -> withContext(Dispatchers.IO) { sheetsImporter.sync(link, name).also { sheetsScheduler.markUpdated() } } },
+                    darkTheme = darkTheme,
+                    onDarkThemeChange = { enabled ->
+                        darkTheme = enabled
+                        themePreferences.edit().putBoolean("dark_theme", enabled).apply()
+                    }
                 )
             }
         }
@@ -144,12 +149,25 @@ private fun SearchEngineApp(
     importGoogleSheet: suspend (String, String) -> Pair<List<String>, List<List<String>>>,
     saveGoogleSheetSource: (String, String, Boolean) -> Unit,
     loadGoogleSheetSource: () -> GoogleSheetsSyncScheduler.SavedSource?,
-    updateGoogleSheet: suspend (String, String) -> CsvImportResult
+    updateGoogleSheet: suspend (String, String) -> CsvImportResult,
+    darkTheme: Boolean,
+    onDarkThemeChange: (Boolean) -> Unit
 ) {
     var page by remember { mutableStateOf(AppPage.SEARCH) }
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = {
+                    Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                        Text("Search Engine", style = MaterialTheme.typography.titleLarge)
+                        Text("Universal Data Workspace", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            )
+        },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 4.dp) {
                 NavigationBarItem(page == AppPage.SEARCH, { page = AppPage.SEARCH },
                     icon = { Icon(Icons.Default.Search, null) }, label = { Text("Cari") })
                 NavigationBarItem(page == AppPage.ANALYSIS, { page = AppPage.ANALYSIS },
@@ -166,7 +184,7 @@ private fun SearchEngineApp(
                 AppPage.SEARCH -> SearchPage(search, dynamicColumns, recordCount, datasets)
                 AppPage.ANALYSIS -> UniversalAnalysisPage(datasets, dynamicColumns, calculate, calculateGrouped)
                 AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset, formatPreviewValue, importGoogleSheet, saveGoogleSheetSource, loadGoogleSheetSource, updateGoogleSheet)
-                AppPage.SETTINGS -> SettingsPage(apiKeyStore)
+                AppPage.SETTINGS -> SettingsPage(apiKeyStore, darkTheme, onDarkThemeChange)
             }
         }
     }
@@ -227,10 +245,10 @@ private fun SearchPage(
             }.getOrDefault("")
         }
     }
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        Text("Search Engine", style = MaterialTheme.typography.headlineMedium)
-        Text("Pencarian lokal • tetap bekerja tanpa internet", color = MaterialTheme.colorScheme.secondary)
-        Spacer(Modifier.height(18.dp))
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text("Temukan data", style = MaterialTheme.typography.headlineMedium)
+        Text("Cari, saring, dan kelola seluruh kolom dataset secara lokal.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+        Spacer(Modifier.height(14.dp))
         Box {
             TextButton(onClick = { datasetMenuExpanded = true }) {
                 Text("Dataset: " + (datasets.firstOrNull { it.id == selectedDatasetId }?.name ?: "Semua dataset"))
