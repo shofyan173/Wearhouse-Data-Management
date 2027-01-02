@@ -125,7 +125,6 @@ private fun SearchEngineApp(
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
     apiKeyStore: ApiKeyStore,
-    formatPreviewValue: (String, String) -> String,
     datasetRecordCount: suspend (Long) -> Long,
     deleteDataset: suspend (Long) -> Unit,
     formatPreviewValue: (String, String) -> String
@@ -317,7 +316,8 @@ private fun ImportPage(
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
     loadDatasets: suspend () -> List<DatasetEntity>,
     datasetRecordCount: suspend (Long) -> Long,
-    deleteDataset: suspend (Long) -> Unit
+    deleteDataset: suspend (Long) -> Unit,
+    formatPreviewValue: (String, String) -> String
 ) {
     val scope = rememberCoroutineScope()
     var datasetName by remember { mutableStateOf("Data baru") }
