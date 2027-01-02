@@ -186,6 +186,8 @@ private fun SearchPage(
     var datasetMenuExpanded by remember { mutableStateOf(false) }
     var scanMessage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("search_display_preferences", android.content.Context.MODE_PRIVATE) }
+    var horizontalDisplay by remember { mutableStateOf(preferences.getBoolean("horizontal_display", false)) }
     val barcodeOptions = remember {
         GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
@@ -243,6 +245,22 @@ private fun SearchPage(
                 }
             }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("Tampilan", style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.width(8.dp))
+            SingleChoiceSegmentedButtonRow {
+                SegmentedButton(
+                    selected = !horizontalDisplay,
+                    onClick = { horizontalDisplay = false; preferences.edit().putBoolean("horizontal_display", false).apply() },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                ) { Text("Vertikal") }
+                SegmentedButton(
+                    selected = horizontalDisplay,
+                    onClick = { horizontalDisplay = true; preferences.edit().putBoolean("horizontal_display", true).apply() },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                ) { Text("Horizontal") }
+            }
+        }
         OutlinedTextField(
             value = term, onValueChange = { term = it },
             modifier = Modifier.fillMaxWidth(),
@@ -294,23 +312,44 @@ private fun SearchPage(
                             color = MaterialTheme.colorScheme.secondary
                         )
                         if (rowColumns.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowColumns.forEach { column ->
-                                    Column(Modifier.fillMaxWidth()) {
-                                        Text(
-                                            column.columnName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            cellValue(item, column).ifBlank { "—" },
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
+                            if (horizontalDisplay) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    rowColumns.forEach { column ->
+                                        Column(Modifier.widthIn(min = 140.dp, max = 220.dp)) {
+                                            Text(
+                                                column.columnName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                cellValue(item, column).ifBlank { "—" },
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
                                     }
-                                    if (column != rowColumns.last()) HorizontalDivider()
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowColumns.forEach { column ->
+                                        Column(Modifier.fillMaxWidth()) {
+                                            Text(
+                                                column.columnName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                cellValue(item, column).ifBlank { "—" },
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                        if (column != rowColumns.last()) HorizontalDivider()
+                                    }
                                 }
                             }
                         } else {
