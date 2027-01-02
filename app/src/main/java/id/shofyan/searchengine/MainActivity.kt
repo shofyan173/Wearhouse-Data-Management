@@ -62,7 +62,10 @@ class MainActivity : ComponentActivity() {
         val extractor = DocumentTextExtractor(this)
         val gemini = GeminiImportAssistant()
         setContent {
-            MaterialTheme {
+            val themePreferences = getSharedPreferences("app_ui_preferences", MODE_PRIVATE)
+            var darkTheme by remember { mutableStateOf(themePreferences.getBoolean("dark_theme", false)) }
+            val colors = if (darkTheme) darkColorScheme(primary = androidx.compose.ui.graphics.Color(0xFFB7C8FF), surface = androidx.compose.ui.graphics.Color(0xFF111827), background = androidx.compose.ui.graphics.Color(0xFF0B1220)) else lightColorScheme(primary = androidx.compose.ui.graphics.Color(0xFF2457C5), surface = androidx.compose.ui.graphics.Color(0xFFFFFFFF), background = androidx.compose.ui.graphics.Color(0xFFF6F7FB))
+            MaterialTheme(colorScheme = colors) {
                 SearchEngineApp(
                     search = { term, datasetId -> database.searchDao().search(term, datasetId) },
                     dynamicColumns = { datasetId -> database.searchDao().getDynamicColumns(datasetId) },
