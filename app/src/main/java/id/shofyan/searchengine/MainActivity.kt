@@ -210,6 +210,8 @@ private fun SearchPage(
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("search_display_preferences", android.content.Context.MODE_PRIVATE) }
     var horizontalDisplay by remember { mutableStateOf(preferences.getBoolean("horizontal_display", false)) }
+    var filterMenuExpanded by remember { mutableStateOf(false) }
+    var visibleColumnNames by remember { mutableStateOf<Set<String>?>(null) }
     val barcodeOptions = remember {
         GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
@@ -282,6 +284,36 @@ private fun SearchPage(
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                 ) { Text("Horizontal") }
             }
+            Spacer(Modifier.width(4.dp))
+            Box {
+                TextButton(onClick = { filterMenuExpanded = true }) { Text("Filter") }
+                DropdownMenu(expanded = filterMenuExpanded, onDismissRequest = { filterMenuExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Tampilkan semua kolom") },
+                        onClick = { visibleColumnNames = null }
+                    )
+                    HorizontalDivider()
+                    columns.sortedBy { it.position }.forEach { column ->
+                        val isVisible = visibleColumnNames?.contains(column.columnName) ?: true
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                    Checkbox(checked = isVisible, onCheckedChange = { checked ->
+                                        val current = visibleColumnNames ?: columns.map { it.columnName }.toSet()
+                                        visibleColumnNames = if (checked) current + column.columnName else current - column.columnName
+                                    })
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(column.columnName)
+                                }
+                            },
+                            onClick = {
+                                val current = visibleColumnNames ?: columns.map { it.columnName }.toSet()
+                                visibleColumnNames = if (isVisible) current - column.columnName else current + column.columnName
+                            }
+                        )
+                    }
+                }
+            }
         }
         OutlinedTextField(
             value = term, onValueChange = { term = it },
@@ -325,7 +357,10 @@ private fun SearchPage(
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(results, key = { it.id }) { item ->
-                val rowColumns = columns.filter { it.datasetId == item.datasetId }.sortedBy { it.position }
+                val rowColumns = columns
+                    .filter { it.datasetId == item.datasetId }
+                    .filter { visibleColumnNames?.contains(it.columnName) ?: true }
+                    .sortedBy { it.position }
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp)) {
                         Text(
