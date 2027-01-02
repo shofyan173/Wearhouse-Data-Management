@@ -42,6 +42,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import id.shofyan.searchengine.data.GoogleSheetsImporter
+import id.shofyan.searchengine.data.GoogleSheetsSyncScheduler
 import org.json.JSONObject
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -54,6 +56,8 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.get(this)
         val keyStore = ApiKeyStore(this)
         val importer = CsvImporter(this, database)
+        val sheetsImporter = GoogleSheetsImporter(importer)
+        val sheetsScheduler = GoogleSheetsSyncScheduler(this)
         val calculationEngine = UniversalCalculationEngine(database.searchDao())
         val extractor = DocumentTextExtractor(this)
         val gemini = GeminiImportAssistant()
@@ -106,7 +110,11 @@ class MainActivity : ComponentActivity() {
                         withContext(Dispatchers.IO) { importer.importStructured(name, columns, rows, onProgress) }
                     },
                     apiKeyStore = keyStore,
-                    formatPreviewValue = { header, value -> importer.formatPreviewValue(header, value) }
+                    formatPreviewValue = { header, value -> importer.formatPreviewValue(header, value) },
+                    importGoogleSheet = { link, name -> withContext(Dispatchers.IO) { sheetsImporter.preview(link) } },
+                    saveGoogleSheetSource = { link, name, enabled -> sheetsScheduler.saveSource(link, name, enabled) },
+                    loadGoogleSheetSource = { sheetsScheduler.loadSource() },
+                    updateGoogleSheet = { link, name -> withContext(Dispatchers.IO) { sheetsImporter.sync(link, name).also { sheetsScheduler.markUpdated() } } }
                 )
             }
         }
@@ -129,7 +137,11 @@ private fun SearchEngineApp(
     apiKeyStore: ApiKeyStore,
     datasetRecordCount: suspend (Long) -> Long,
     deleteDataset: suspend (Long) -> Unit,
-    formatPreviewValue: (String, String) -> String
+    formatPreviewValue: (String, String) -> String,
+    importGoogleSheet: suspend (String, String) -> Pair<List<String>, List<List<String>>>,
+    saveGoogleSheetSource: (String, String, Boolean) -> Unit,
+    loadGoogleSheetSource: () -> GoogleSheetsSyncScheduler.SavedSource?,
+    updateGoogleSheet: suspend (String, String) -> CsvImportResult
 ) {
     var page by remember { mutableStateOf(AppPage.SEARCH) }
     Scaffold(
@@ -150,7 +162,7 @@ private fun SearchEngineApp(
             when (page) {
                 AppPage.SEARCH -> SearchPage(search, dynamicColumns, recordCount, datasets)
                 AppPage.ANALYSIS -> UniversalAnalysisPage(datasets, dynamicColumns, calculate, calculateGrouped)
-                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset, formatPreviewValue)
+                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset, formatPreviewValue, importGoogleSheet, saveGoogleSheetSource, loadGoogleSheetSource, updateGoogleSheet)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
         }
@@ -174,6 +186,8 @@ private fun SearchPage(
     var datasetMenuExpanded by remember { mutableStateOf(false) }
     var scanMessage by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("search_display_preferences", android.content.Context.MODE_PRIVATE) }
+    var horizontalDisplay by remember { mutableStateOf(preferences.getBoolean("horizontal_display", false)) }
     val barcodeOptions = remember {
         GmsBarcodeScannerOptions.Builder()
             .setBarcodeFormats(Barcode.FORMAT_ALL_FORMATS)
@@ -231,6 +245,22 @@ private fun SearchPage(
                 }
             }
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("Tampilan", style = MaterialTheme.typography.labelMedium)
+            Spacer(Modifier.width(8.dp))
+            SingleChoiceSegmentedButtonRow {
+                SegmentedButton(
+                    selected = !horizontalDisplay,
+                    onClick = { horizontalDisplay = false; preferences.edit().putBoolean("horizontal_display", false).apply() },
+                    shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                ) { Text("Vertikal") }
+                SegmentedButton(
+                    selected = horizontalDisplay,
+                    onClick = { horizontalDisplay = true; preferences.edit().putBoolean("horizontal_display", true).apply() },
+                    shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                ) { Text("Horizontal") }
+            }
+        }
         OutlinedTextField(
             value = term, onValueChange = { term = it },
             modifier = Modifier.fillMaxWidth(),
@@ -282,23 +312,44 @@ private fun SearchPage(
                             color = MaterialTheme.colorScheme.secondary
                         )
                         if (rowColumns.isNotEmpty()) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                rowColumns.forEach { column ->
-                                    Column(Modifier.fillMaxWidth()) {
-                                        Text(
-                                            column.columnName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            cellValue(item, column).ifBlank { "—" },
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
+                            if (horizontalDisplay) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    rowColumns.forEach { column ->
+                                        Column(Modifier.widthIn(min = 140.dp, max = 220.dp)) {
+                                            Text(
+                                                column.columnName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                cellValue(item, column).ifBlank { "—" },
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
                                     }
-                                    if (column != rowColumns.last()) HorizontalDivider()
+                                }
+                            } else {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    rowColumns.forEach { column ->
+                                        Column(Modifier.fillMaxWidth()) {
+                                            Text(
+                                                column.columnName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                cellValue(item, column).ifBlank { "—" },
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                        if (column != rowColumns.last()) HorizontalDivider()
+                                    }
                                 }
                             }
                         } else {
@@ -319,10 +370,18 @@ private fun ImportPage(
     loadDatasets: suspend () -> List<DatasetEntity>,
     datasetRecordCount: suspend (Long) -> Long,
     deleteDataset: suspend (Long) -> Unit,
-    formatPreviewValue: (String, String) -> String
+    formatPreviewValue: (String, String) -> String,
+    importGoogleSheet: suspend (String, String) -> Pair<List<String>, List<List<String>>>,
+    saveGoogleSheetSource: (String, String, Boolean) -> Unit,
+    loadGoogleSheetSource: () -> GoogleSheetsSyncScheduler.SavedSource?,
+    updateGoogleSheet: suspend (String, String) -> CsvImportResult
 ) {
     val scope = rememberCoroutineScope()
     var datasetName by remember { mutableStateOf("Data baru") }
+    var sheetLink by remember { mutableStateOf("") }
+    var sheetAutoUpdate by remember { mutableStateOf(true) }
+    var sheetSource by remember { mutableStateOf<GoogleSheetsSyncScheduler.SavedSource?>(null) }
+    var isGoogleSheetPreview by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf("Pilih XLS, XLSX, CSV, PDF, DOC, DOCX, atau TXT. Format tabel memerlukan baris header.") }
@@ -340,7 +399,7 @@ private fun ImportPage(
         }
         datasetCounts = counts
     }
-    LaunchedEffect(Unit) { refreshSavedDatasets() }
+    LaunchedEffect(Unit) { refreshSavedDatasets(); sheetSource = loadGoogleSheetSource(); sheetLink = sheetSource?.link.orEmpty(); datasetName = sheetSource?.datasetName ?: datasetName }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             selectedUri = uri
@@ -367,6 +426,42 @@ private fun ImportPage(
             }
         }
         Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(16.dp))
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp)) {
+                Text("Google Sheets", style = MaterialTheme.typography.titleMedium)
+                Text("Link harus memiliki akses Siapa saja yang memiliki link — Viewer.")
+                OutlinedTextField(value = sheetLink, onValueChange = { sheetLink = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Link Google Sheets") }, singleLine = true)
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(checked = sheetAutoUpdate, onCheckedChange = { sheetAutoUpdate = it })
+                    Text("Update otomatis setiap hari")
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = {
+                        scope.launch {
+                            busy = true; status = "Membaca Google Sheets..."
+                            runCatching { importGoogleSheet(sheetLink.trim(), datasetName.trim().ifBlank { "Google Sheets" }) }
+                                .onSuccess { (columns, rows) ->
+                                    mappedColumns = columns; mappedRows = rows
+                                    isGoogleSheetPreview = true
+                                    status = "Preview siap: ${rows.size} baris, ${columns.size} kolom. Konfirmasi untuk menyimpan."
+                                }.onFailure { status = "Gagal membaca Google Sheets: ${it.message ?: "Periksa link dan izin akses."}" }
+                            busy = false
+                        }
+                    }, enabled = !busy && sheetLink.isNotBlank()) { Text("Baca Sheet") }
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            busy = true; status = "Memperbarui data..."
+                            runCatching { updateGoogleSheet(sheetLink.trim(), datasetName.trim().ifBlank { "Google Sheets" }) }
+                                .onSuccess { status = "Update selesai: ${it.importedRows} baru; ${it.skippedDuplicates} duplikat dilewati."; saveGoogleSheetSource(sheetLink.trim(), datasetName.trim().ifBlank { "Google Sheets" }, sheetAutoUpdate); sheetSource = loadGoogleSheetSource(); refreshSavedDatasets() }
+                                .onFailure { status = "Update gagal: ${it.message ?: "Periksa koneksi dan izin akses."}" }
+                            busy = false
+                        }
+                    }, enabled = !busy && sheetLink.isNotBlank()) { Text("Update") }
+                }
+                sheetSource?.let { Text("Terakhir diperbarui: ${it.lastUpdated.ifBlank { "Belum pernah" }}", style = MaterialTheme.typography.bodySmall) }
+            }
+        }
         Button(onClick = { picker.launch(arrayOf("text/csv", "text/plain", "application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) }, enabled = !busy) {
             Icon(Icons.Default.CloudUpload, null)
             Spacer(Modifier.width(8.dp))
@@ -383,6 +478,7 @@ private fun ImportPage(
                 result.onSuccess { (columns, rows) ->
                     mappedColumns = columns
                     mappedRows = rows
+                    isGoogleSheetPreview = false
                     status = "Preview offline siap: ${rows.size} baris dan ${columns.size} kolom. Belum ada data yang disimpan."
                 }.onFailure { status = "Gagal membaca dokumen: ${it.message ?: "format file tidak valid"}" }
                 busy = false
@@ -398,6 +494,7 @@ private fun ImportPage(
                 result.onSuccess { (columns, rows) ->
                     mappedColumns = columns
                     mappedRows = rows
+                    isGoogleSheetPreview = false
                     status = "Preview Gemini siap: ${rows.size} baris dan ${columns.size} kolom. Belum ada data yang disimpan."
                 }.onFailure { status = "Pemetaan Gemini gagal: ${it.message ?: "kesalahan tidak diketahui"}" }
                 busy = false
@@ -493,7 +590,7 @@ private fun ImportPage(
                             { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
                             { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
                         )
-                        if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; refreshSavedDatasets() }
+                        if (result.isSuccess) { if (isGoogleSheetPreview) { saveGoogleSheetSource(sheetLink.trim(), datasetName.trim().ifBlank { "Google Sheets" }, sheetAutoUpdate); sheetSource = loadGoogleSheetSource() }; mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; isGoogleSheetPreview = false; refreshSavedDatasets() }
                         busy = false
                     }
                 },
