@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class AppPage { SEARCH, ANALYSIS, IMPORT, SETTINGS }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SearchEngineApp(
     search: suspend (String, Long?) -> List<RecordEntity>,
@@ -624,12 +625,27 @@ private fun ImportPage(
 }
 
 @Composable
-private fun SettingsPage(apiKeyStore: ApiKeyStore) {
+private fun SettingsPage(
+    apiKeyStore: ApiKeyStore,
+    darkTheme: Boolean,
+    onDarkThemeChange: (Boolean) -> Unit
+) {
     var key by remember { mutableStateOf(apiKeyStore.read().orEmpty()) }
     var message by remember { mutableStateOf("API key disimpan terenkripsi menggunakan Android Keystore.") }
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
-        Text("Pengaturan Gemini", style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(12.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Pengaturan", style = MaterialTheme.typography.headlineMedium)
+        Text("Atur tampilan dan layanan tambahan aplikasi.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        ElevatedCard(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Tema gelap", style = MaterialTheme.typography.titleMedium)
+                    Text(if (darkTheme) "Tema gelap aktif" else "Tema terang aktif", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = darkTheme, onCheckedChange = onDarkThemeChange)
+            }
+        }
+        Text("Gemini API", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(2.dp))
         OutlinedTextField(
             value = key, onValueChange = { key = it },
             modifier = Modifier.fillMaxWidth(), label = { Text("Gemini API Key") }, singleLine = true
