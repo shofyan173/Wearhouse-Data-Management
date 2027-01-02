@@ -3,15 +3,20 @@ package id.shofyan.searchengine
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.os.Bundle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
@@ -27,6 +32,10 @@ import id.shofyan.searchengine.data.CsvImportResult
 import id.shofyan.searchengine.data.DocumentTextExtractor
 import id.shofyan.searchengine.data.RecordEntity
 import id.shofyan.searchengine.data.DatasetEntity
+import id.shofyan.searchengine.data.DynamicColumnEntity
+import id.shofyan.searchengine.data.CalculationOperation
+import id.shofyan.searchengine.data.UniversalCalculationEngine
+import id.shofyan.searchengine.data.UniversalCalculationResult
 import id.shofyan.searchengine.ai.GeminiImportAssistant
 import id.shofyan.searchengine.security.ApiKeyStore
 import kotlinx.coroutines.delay
@@ -40,18 +49,23 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         val database = AppDatabase.get(this)
         val keyStore = ApiKeyStore(this)
         val importer = CsvImporter(this, database)
+        val calculationEngine = UniversalCalculationEngine(database.searchDao())
         val extractor = DocumentTextExtractor(this)
         val gemini = GeminiImportAssistant()
         setContent {
             MaterialTheme {
                 SearchEngineApp(
                     search = { term, datasetId -> database.searchDao().search(term, datasetId) },
+                    dynamicColumns = { datasetId -> database.searchDao().getDynamicColumns(datasetId) },
                     recordCount = { datasetId -> database.searchDao().recordCount(datasetId) },
                     datasets = { database.searchDao().getDatasets() },
+                    calculate = { column, datasetId, term, operation -> calculationEngine.calculateBoth(column, datasetId, term, operation) },
+                    calculateGrouped = { groupColumn, valueColumn, datasetId, term, operation -> calculationEngine.calculateGrouped(groupColumn, valueColumn, datasetId, term, operation) },
                     datasetRecordCount = { id -> database.searchDao().countDatasetRecords(id) },
                     deleteDataset = { id -> withContext(Dispatchers.IO) { database.withTransaction { database.searchDao().deleteDatasetRecords(id); database.searchDao().deleteDatasetColumns(id); database.searchDao().deleteDataset(id) } } },
                     importDocument = { uri, datasetName, onProgress ->
@@ -62,7 +76,8 @@ class MainActivity : ComponentActivity() {
                             onProgress(5)
                             val text = extractor.extract(uri, fileName)
                             onProgress(10)
-                            importer.importExtractedText(text, datasetName, onProgress)
+                            onProgress(100)
+                            importer.previewExtractedText(text)
                         }
                     },
                     mapWithGemini = { uri ->
@@ -90,26 +105,31 @@ class MainActivity : ComponentActivity() {
                     saveMapped = { name, columns, rows, onProgress ->
                         withContext(Dispatchers.IO) { importer.importStructured(name, columns, rows, onProgress) }
                     },
-                    apiKeyStore = keyStore
+                    apiKeyStore = keyStore,
+                    formatPreviewValue = { header, value -> importer.formatPreviewValue(header, value) }
                 )
             }
         }
     }
 }
 
-private enum class AppPage { SEARCH, IMPORT, SETTINGS }
+private enum class AppPage { SEARCH, ANALYSIS, IMPORT, SETTINGS }
 
 @Composable
 private fun SearchEngineApp(
     search: suspend (String, Long?) -> List<RecordEntity>,
+    dynamicColumns: suspend (Long?) -> List<DynamicColumnEntity>,
     recordCount: suspend (Long?) -> Long,
     datasets: suspend () -> List<DatasetEntity>,
-    importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
+    calculate: suspend (String, Long?, String, CalculationOperation?) -> UniversalCalculationResult,
+    calculateGrouped: suspend (String, String, Long?, String, CalculationOperation) -> List<id.shofyan.searchengine.data.GroupCalculation>,
+    importDocument: suspend (Uri, String, (Int) -> Unit) -> Pair<List<String>, List<List<String>>>,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
     apiKeyStore: ApiKeyStore,
     datasetRecordCount: suspend (Long) -> Long,
-    deleteDataset: suspend (Long) -> Unit
+    deleteDataset: suspend (Long) -> Unit,
+    formatPreviewValue: (String, String) -> String
 ) {
     var page by remember { mutableStateOf(AppPage.SEARCH) }
     Scaffold(
@@ -117,6 +137,8 @@ private fun SearchEngineApp(
             NavigationBar {
                 NavigationBarItem(page == AppPage.SEARCH, { page = AppPage.SEARCH },
                     icon = { Icon(Icons.Default.Search, null) }, label = { Text("Cari") })
+                NavigationBarItem(page == AppPage.ANALYSIS, { page = AppPage.ANALYSIS },
+                    icon = { Icon(Icons.Default.Calculate, null) }, label = { Text("Analisis") })
                 NavigationBarItem(page == AppPage.IMPORT, { page = AppPage.IMPORT },
                     icon = { Icon(Icons.Default.CloudUpload, null) }, label = { Text("Import") })
                 NavigationBarItem(page == AppPage.SETTINGS, { page = AppPage.SETTINGS },
@@ -126,8 +148,9 @@ private fun SearchEngineApp(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (page) {
-                AppPage.SEARCH -> SearchPage(search, recordCount, datasets)
-                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset)
+                AppPage.SEARCH -> SearchPage(search, dynamicColumns, recordCount, datasets)
+                AppPage.ANALYSIS -> UniversalAnalysisPage(datasets, dynamicColumns, calculate, calculateGrouped)
+                AppPage.IMPORT -> ImportPage(importDocument, mapWithGemini, saveMapped, datasets, datasetRecordCount, deleteDataset, formatPreviewValue)
                 AppPage.SETTINGS -> SettingsPage(apiKeyStore)
             }
         }
@@ -137,6 +160,7 @@ private fun SearchEngineApp(
 @Composable
 private fun SearchPage(
     search: suspend (String, Long?) -> List<RecordEntity>,
+    loadDynamicColumns: suspend (Long?) -> List<DynamicColumnEntity>,
     recordCount: suspend (Long?) -> Long,
     loadDatasets: suspend () -> List<DatasetEntity>
 ) {
@@ -145,6 +169,7 @@ private fun SearchPage(
     var total by remember { mutableLongStateOf(0L) }
     var loading by remember { mutableStateOf(false) }
     var datasets by remember { mutableStateOf<List<DatasetEntity>>(emptyList()) }
+    var columns by remember { mutableStateOf<List<DynamicColumnEntity>>(emptyList()) }
     var selectedDatasetId by remember { mutableStateOf<Long?>(null) }
     var datasetMenuExpanded by remember { mutableStateOf(false) }
     var scanMessage by remember { mutableStateOf<String?>(null) }
@@ -158,12 +183,32 @@ private fun SearchPage(
     LaunchedEffect(Unit) {
         datasets = runCatching { loadDatasets() }.getOrDefault(emptyList())
     }
+    LaunchedEffect(selectedDatasetId) {
+        columns = runCatching { loadDynamicColumns(selectedDatasetId) }.getOrDefault(emptyList())
+    }
     LaunchedEffect(term, selectedDatasetId) {
         loading = true
         delay(180)
         results = runCatching { search(term.trim(), selectedDatasetId) }.getOrDefault(emptyList())
         total = runCatching { recordCount(selectedDatasetId) }.getOrDefault(0L)
         loading = false
+    }
+    fun cellValue(record: RecordEntity, column: DynamicColumnEntity): String {
+        val normalized = column.normalizedName
+        return when (normalized) {
+            "kodebarang", "kode" -> record.code
+            "namabarang", "nama" -> record.name
+            "imei" -> record.imei
+            "tanggalmasuk", "tanggal" -> record.entryDate
+            else -> runCatching {
+                val json = JSONObject(record.extraJson)
+                val keys = json.keys().asSequence().toList()
+                val matching = keys.firstOrNull {
+                    it.lowercase().replace(Regex("[^a-z0-9]"), "") == normalized
+                }
+                if (matching != null) json.optString(matching, "") else ""
+            }.getOrDefault("")
+        }
     }
     Column(Modifier.fillMaxSize().padding(20.dp)) {
         Text("Search Engine", style = MaterialTheme.typography.headlineMedium)
@@ -173,26 +218,23 @@ private fun SearchPage(
             TextButton(onClick = { datasetMenuExpanded = true }) {
                 Text("Dataset: " + (datasets.firstOrNull { it.id == selectedDatasetId }?.name ?: "Semua dataset"))
             }
-            DropdownMenu(
-                expanded = datasetMenuExpanded,
-                onDismissRequest = { datasetMenuExpanded = false }
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Semua dataset") },
-                    onClick = { selectedDatasetId = null; datasetMenuExpanded = false }
-                )
+            DropdownMenu(expanded = datasetMenuExpanded, onDismissRequest = { datasetMenuExpanded = false }) {
+                DropdownMenuItem(text = { Text("Semua dataset") }, onClick = {
+                    selectedDatasetId = null
+                    datasetMenuExpanded = false
+                })
                 datasets.forEach { dataset ->
-                    DropdownMenuItem(
-                        text = { Text(dataset.name) },
-                        onClick = { selectedDatasetId = dataset.id; datasetMenuExpanded = false }
-                    )
+                    DropdownMenuItem(text = { Text(dataset.name) }, onClick = {
+                        selectedDatasetId = dataset.id
+                        datasetMenuExpanded = false
+                    })
                 }
             }
         }
         OutlinedTextField(
             value = term, onValueChange = { term = it },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Cari IMEI, kode, nama, atau kolom lainnya") },
+            label = { Text("Cari di semua kolom dataset") },
             singleLine = true,
             trailingIcon = {
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
@@ -227,22 +269,40 @@ private fun SearchPage(
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (results.isEmpty() && !loading) {
             Spacer(Modifier.height(24.dp))
-            Text(if (term.isBlank()) "Belum ada data. Impor file CSV untuk memulai." else "Data tidak ditemukan.")
+            Text(if (term.isBlank()) "Belum ada data. Impor file untuk memulai." else "Data tidak ditemukan.")
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(results, key = { it.id }) { item ->
+                val rowColumns = columns.filter { it.datasetId == item.datasetId }.sortedBy { it.position }
                 ElevatedCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(item.name.ifBlank { item.code.ifBlank { "Data barang" } }, style = MaterialTheme.typography.titleMedium)
-                        if (item.imei.isNotBlank()) Text("IMEI: " + item.imei)
-                        if (item.code.isNotBlank()) Text("Kode Barang: " + item.code)
-                        if (item.entryDate.isNotBlank()) Text("Tanggal Masuk: " + item.entryDate)
-                        val dynamicValues = runCatching {
-                            val json = JSONObject(item.extraJson)
-                            json.keys().asSequence().map { key -> key to json.optString(key) }.toList()
-                        }.getOrDefault(emptyList())
-                        dynamicValues.forEach { (column, value) ->
-                            Text("$column: $value")
+                    Column(Modifier.padding(12.dp)) {
+                        Text(
+                            datasets.firstOrNull { it.id == item.datasetId }?.name ?: "Dataset",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        if (rowColumns.isNotEmpty()) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowColumns.forEach { column ->
+                                    Column(Modifier.fillMaxWidth()) {
+                                        Text(
+                                            column.columnName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            cellValue(item, column).ifBlank { "—" },
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    if (column != rowColumns.last()) HorizontalDivider()
+                                }
+                            }
+                        } else {
+                            Text(item.name.ifBlank { item.code.ifBlank { item.imei.ifBlank { "Data" } } })
                         }
                     }
                 }
@@ -253,12 +313,13 @@ private fun SearchPage(
 
 @Composable
 private fun ImportPage(
-    importDocument: suspend (Uri, String, (Int) -> Unit) -> CsvImportResult,
+    importDocument: suspend (Uri, String, (Int) -> Unit) -> Pair<List<String>, List<List<String>>>,
     mapWithGemini: suspend (Uri) -> Pair<List<String>, List<List<String>>>,
     saveMapped: suspend (String, List<String>, List<List<String>>, (Int) -> Unit) -> CsvImportResult,
     loadDatasets: suspend () -> List<DatasetEntity>,
     datasetRecordCount: suspend (Long) -> Long,
-    deleteDataset: suspend (Long) -> Unit
+    deleteDataset: suspend (Long) -> Unit,
+    formatPreviewValue: (String, String) -> String
 ) {
     val scope = rememberCoroutineScope()
     var datasetName by remember { mutableStateOf("Data baru") }
@@ -288,7 +349,8 @@ private fun ImportPage(
             status = "Dokumen dipilih. Pilih import langsung atau petakan dengan Gemini."
         }
     }
-    Column(Modifier.fillMaxSize().padding(20.dp)) {
+    Box(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(20.dp).padding(bottom = if (mappedColumns.isNotEmpty()) 76.dp else 0.dp).verticalScroll(rememberScrollState())) {
         Text("Import Data", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(12.dp))
         OutlinedTextField(
@@ -298,10 +360,10 @@ private fun ImportPage(
         Spacer(Modifier.height(12.dp))
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
-                Text("Database hybrid", style = MaterialTheme.typography.titleMedium)
-                Text("Kolom tetap: Kode Barang, Nama Barang, IMEI, Tanggal Masuk.")
+                Text("Import data universal", style = MaterialTheme.typography.titleMedium)
+                Text("Tidak ada kolom wajib. Semua header dan nilai mengikuti struktur file yang dipilih.")
                 Spacer(Modifier.height(6.dp))
-                Text("Kolom lain tetap disimpan sebagai data dinamis sesuai header CSV.")
+                Text("Kolom tambahan, nama kolom bebas, dan jumlah kolom berbeda akan disimpan sebagai data dinamis.")
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -316,16 +378,16 @@ private fun ImportPage(
             if (uri != null) scope.launch {
                 busy = true
                 progress = 0
-                status = "Membaca dan menyimpan data secara lokal..."
+                status = "Membaca dokumen dan menyiapkan preview offline..."
                 val result = runCatching { importDocument(uri, datasetName.trim().ifBlank { "Data baru" }) { progress = it.coerceIn(0, 100) } }
-                status = result.fold(
-                    { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
-                    { "Import gagal: ${it.message ?: "format file tidak valid"}" }
-                )
-                if (result.isSuccess) { selectedUri = null; refreshSavedDatasets() }
+                result.onSuccess { (columns, rows) ->
+                    mappedColumns = columns
+                    mappedRows = rows
+                    status = "Preview offline siap: ${rows.size} baris dan ${columns.size} kolom. Belum ada data yang disimpan."
+                }.onFailure { status = "Gagal membaca dokumen: ${it.message ?: "format file tidak valid"}" }
                 busy = false
             }
-        }, enabled = !busy && selectedUri != null) { Text("Import langsung (offline)") }
+        }, enabled = !busy && selectedUri != null) { Text("Preview import offline") }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = {
             val uri = selectedUri
@@ -336,35 +398,33 @@ private fun ImportPage(
                 result.onSuccess { (columns, rows) ->
                     mappedColumns = columns
                     mappedRows = rows
-                    status = "Preview siap: ${rows.size} baris dan ${columns.size} kolom. Periksa sebelum menyimpan."
+                    status = "Preview Gemini siap: ${rows.size} baris dan ${columns.size} kolom. Belum ada data yang disimpan."
                 }.onFailure { status = "Pemetaan Gemini gagal: ${it.message ?: "kesalahan tidak diketahui"}" }
                 busy = false
             } else status = "Pilih dokumen terlebih dahulu."
         }, enabled = !busy && selectedUri != null) { Text("Petakan dengan Gemini") }
         if (mappedColumns.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            Text("Preview hasil pemetaan", style = MaterialTheme.typography.titleMedium)
-            Text("Kolom: ${mappedColumns.joinToString(" • ")}")
-            mappedRows.take(5).forEachIndexed { index, row ->
-                Text("${index + 1}. " + mappedColumns.indices.joinToString(" | ") { col ->
-                    "${mappedColumns[col]}: ${row.getOrElse(col) { "" }}"
-                }, style = MaterialTheme.typography.bodySmall)
-            }
-            if (mappedRows.size > 5) Text("...dan ${mappedRows.size - 5} baris lainnya")
-            Button(onClick = {
-                scope.launch {
-                    busy = true
-                    progress = 0
-                    status = "Menyimpan hasil pemetaan..."
-                    val result = runCatching { saveMapped(datasetName.trim().ifBlank { "Data baru" }, mappedColumns, mappedRows) { progress = it.coerceIn(0, 100) } }
-                    status = result.fold(
-                        { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
-                        { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
-                    )
-                    if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; refreshSavedDatasets() }
-                    busy = false
+            Text("Preview data sebelum disimpan", style = MaterialTheme.typography.titleMedium)
+            Text("Menampilkan maksimal 5 baris dari ${mappedRows.size} baris • ${mappedColumns.size} kolom.")
+            Column(Modifier.fillMaxWidth().heightIn(max = 260.dp).horizontalScroll(rememberScrollState()).verticalScroll(rememberScrollState())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                    mappedColumns.forEach { header ->
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(header, modifier = Modifier.widthIn(min = 120.dp).padding(8.dp), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
-            }, enabled = !busy) { Text("Konfirmasi & Simpan") }
+                mappedRows.take(5).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                        mappedColumns.indices.forEach { col ->
+                            Text(formatPreviewValue(mappedColumns[col], row.getOrElse(col) { "" }), modifier = Modifier.widthIn(min = 120.dp).padding(8.dp), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+            if (mappedRows.size > 5) Text("Dan ${mappedRows.size - 5} baris lainnya akan ikut diproses.")
         }
         if (busy) {
             Spacer(Modifier.height(12.dp))
@@ -419,6 +479,29 @@ private fun ImportPage(
         }
         Spacer(Modifier.height(12.dp))
         Text("Parser lokal tersedia untuk XLS/XLSX, PDF berbasis teks, DOC, DOCX, CSV, dan TXT. PDF hasil scan memerlukan OCR. Periksa hasil setelah impor.")
+    }
+    if (mappedColumns.isNotEmpty()) {
+        Surface(Modifier.align(androidx.compose.ui.Alignment.BottomCenter).fillMaxWidth(), shadowElevation = 8.dp, color = MaterialTheme.colorScheme.surface) {
+            Button(
+                onClick = {
+                    scope.launch {
+                        busy = true
+                        progress = 0
+                        status = "Menyimpan hasil pemetaan..."
+                        val result = runCatching { saveMapped(datasetName.trim().ifBlank { "Data baru" }, mappedColumns, mappedRows) { progress = it.coerceIn(0, 100) } }
+                        status = result.fold(
+                            { "Import selesai: ${it.importedRows} baris baru disimpan; ${it.skippedDuplicates} baris duplikat dilewati. Dataset '${it.datasetName}'." },
+                            { "Gagal menyimpan: ${it.message ?: "kesalahan tidak diketahui"}" }
+                        )
+                        if (result.isSuccess) { mappedColumns = emptyList(); mappedRows = emptyList(); selectedUri = null; refreshSavedDatasets() }
+                        busy = false
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)
+            ) { Text(if (busy) "Memproses..." else "Konfirmasi & Simpan") }
+        }
+    }
     }
 }
 
