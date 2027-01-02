@@ -298,10 +298,7 @@ private fun SearchPage(
                         DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                    Checkbox(checked = isVisible, onCheckedChange = { checked ->
-                                        val current = visibleColumnNames ?: columns.map { it.columnName }.toSet()
-                                        visibleColumnNames = if (checked) current + column.columnName else current - column.columnName
-                                    })
+                                    Checkbox(checked = isVisible, onCheckedChange = null)
                                     Spacer(Modifier.width(6.dp))
                                     Text(column.columnName)
                                 }
@@ -409,6 +406,8 @@ private fun SearchPage(
                                     }
                                 }
                             }
+                        } else if (columns.any { it.datasetId == item.datasetId }) {
+                            Text("Tidak ada kolom yang dipilih untuk ditampilkan.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             Text(item.name.ifBlank { item.code.ifBlank { item.imei.ifBlank { "Data" } } })
                         }
